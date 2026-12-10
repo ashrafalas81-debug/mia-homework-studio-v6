@@ -114,7 +114,7 @@ export default function App() {
   useEffect(() => {
     const name = view.name === 'form' ? PATHS.find(path => path.kind === view.kind)?.title
       : view.name === 'generate' ? 'إنشاء PDF أو Word'
-      : view.name === 'convert' ? 'تحويل الملفات' : undefined;
+      : view.name === 'convert' ? 'تحويل الملفات' : view.name === 'review' ? 'راجع شغلي' : view.name === 'files' ? 'ملفاتي' : undefined;
     document.title = name ? `${name} | Homework Studio` : 'My Homework Studio';
   }, [view]);
   const jobs = useRef(new Map<string, AbortController>());
@@ -154,7 +154,13 @@ export default function App() {
 
   return (
     <div className="app" dir="rtl">
-      {view.name === 'home' && <Home projects={[...store.map.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))} open={id => setView({ name: 'project', id })} pick={kind => { setDeckOrigin(undefined); setView({ name: 'form', kind }); }} convert={() => go('/convert')} remove={store.remove} saveError={store.saveError} restore={list => list.forEach(p => { if (!store.map.has(p.id)) store.add(p); })} />}
+      {view.name === 'home' && <Home go={path => { setDeckOrigin(undefined); go(path); }} />}
+      {view.name === 'files' && <SavedFiles projects={[...store.map.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))} go={go} remove={store.remove} saveError={store.saveError} restore={list => list.forEach(p => { if (!store.map.has(p.id)) store.add(p); })} />}
+      {view.name === 'review' && <main className="convert-page review-page">
+        <nav className="convert-nav"><a href="/" onClick={event => follow(event, () => go('/'))}>الرئيسية</a></nav>
+        <header className="convert-heading"><h1>راجع شغلي قبل التسليم</h1><p>قارن المسودة بتعليمات الدكتور واعرف إيه اللي ناقص.</p></header>
+        <AssignmentReview />
+      </main>}
       {(view.name === 'convert' || view.name === 'generate') && <Suspense fallback={<main className="convert-page" role="status">بفتح أداة التحويل…</main>}><ConvertPage tool={view.name === 'convert' ? view.tool : undefined} generate={view.name === 'generate'} go={go} /></Suspense>}
       {(view.name === 'missing' || (view.name === 'project' && !project)) && <main className="convert-page">
         {view.name === 'project' && !store.loaded ? <p role="status">بفتح المشروع…</p> : <>
@@ -164,7 +170,7 @@ export default function App() {
       </main>}
       {view.name === 'form' && (view.kind === 'deck'
         ? <DeckForm originId={deckOrigin} back={() => setView({ name: 'home' })} research={[...store.map.values()].filter(p => p.kind !== 'deck' && p.sections?.some(Boolean))} start={start} />
-        : <>{view.kind === 'research' && <AssignmentReview />}<ResearchForm key={view.kind} kind={view.kind} back={() => setView({ name: 'home' })} start={start} /></>)}
+        : <>{view.kind === 'research' && <div className="research-review-link"><a href="/review" onClick={event => follow(event, () => go('/review'))}>عندك مسودة جاهزة؟ راجعها قبل التسليم</a></div>}<ResearchForm key={view.kind} kind={view.kind} back={() => setView({ name: 'home' })} start={start} /></>)}
       {project && <Workspace key={project.id} p={project} back={() => setView({ name: 'home' })}
         busy={project.status === 'working'}
         stop={() => jobs.current.get(project.id)?.abort()}
@@ -206,34 +212,54 @@ async function readBackup(f: File): Promise<V6Project[]> {
   return ok.map((p: V6Project) => ({ ...p, status: p.status === 'working' ? 'error' : p.status, progress: '' }));
 }
 
-function Home({ projects, open, pick, convert, remove, saveError, restore }: { projects: V6Project[]; open: (id: string) => void; pick: (k: Kind) => void; convert: () => void; remove: (id: string) => void; saveError: string; restore: (list: V6Project[]) => void }) {
-  return (
-    <main className="home">
-      <header className="hero">
-        <div className="brand"><span className="logo">MIA</span><span>Homework Studio</span></div>
-        <h1>واجبك يطلع <em>احترافي</em> من أول مرة</h1>
-        <p>اختار اللي محتاجه، حدّد الاختيارات، وسيبه يشتغل. تقدر تعدّل أي حاجة بعدها بالكلام عادي.</p>
-      </header>
-      <section className="paths">
-        {PATHS.map(x => (
-          <button key={x.kind} className={'path path-' + x.kind} onClick={() => pick(x.kind)}>
-            <span className="path-icon">{x.icon}</span>
-            <span className="path-body">
-              <strong>{x.title}</strong>
-              <span>{x.desc}</span>
-              <span className="tags">{x.tags.map(t => <i key={t}>{t}</i>)}</span>
-            </span>
-            <span className="arrow">←</span>
-          </button>
-        ))}
-      </section>
+const TOOL_CARDS = [
+  { path: '/research', mark: '▤', color: 'teal', title: 'بحث أو Assignment', desc: 'ابدأ من تعليمات الدكتور وجهّز مستندك للتسليم.' },
+  { path: '/powerpoint', mark: '▶', color: 'violet', title: 'عرض PowerPoint', desc: 'حوّل موضوع أو بحث إلى عرض يصل إلى ٥٠ شريحة.' },
+  { path: '/lab-report', mark: '⚗', color: 'amber', title: 'تقرير معمل', desc: 'رتّب القياسات والنتائج في تقرير من بياناتك.' },
+  { path: '/review', mark: '✓', color: 'rose', title: 'راجع شغلي', desc: 'راجع مسودتك شرط بشرط وشوف الدليل وإيه اللي ناقص.' },
+  { path: '/convert', mark: '⇄', color: 'blue', title: 'تحويل الملفات', desc: 'حوّل بين PDF وWord وPowerPoint.' },
+  { path: '/generate', mark: '＋', color: 'green', title: 'إنشاء PDF أو Word', desc: 'جهّز مستند من نص أو ملف موجود.' },
+] as const;
+
+function Home({ go }: { go: (route: string) => void }) {
+  return <main className="studio-home" id="main-content">
+    <header className="studio-top">
+      <a className="studio-brand" href="/" aria-label="My Homework Studio"><span aria-hidden="true">M</span><b dir="ltr">My Homework</b></a>
+      <a className="studio-files" href="/files" onClick={event => follow(event, () => go('/files'))}>ملفاتي <span aria-hidden="true">↗</span></a>
+    </header>
+    <section className="studio-hero">
+      <div className="studio-art" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div className="studio-hero-copy">
+        <h1>مساحتك لإنجاز الواجبات</h1>
+        <p>اكتب بحث، حضّر عرض، أو راجع شغلك قبل التسليم.</p>
+        <a href="#home-tools">اختار أداة <span aria-hidden="true">↓</span></a>
+      </div>
+    </section>
+    <section className="studio-tools-grid" id="home-tools" aria-label="أدوات My Homework">
+      {TOOL_CARDS.map(tool => <a href={tool.path} key={tool.path} className={`studio-tool ${tool.color}`}
+        onClick={event => follow(event, () => go(tool.path))}>
+        <span className="studio-tool-symbol" aria-hidden="true">{tool.mark}</span>
+        <strong>{tool.title}</strong><small>{tool.desc}</small><span className="studio-tool-arrow" aria-hidden="true">←</span>
+      </a>)}
+    </section>
+    <footer className="studio-signature" dir="ltr">Medical Intelligence Academy</footer>
+  </main>;
+}
+
+function SavedFiles({ projects, go, remove, saveError, restore }: {
+  projects: V6Project[]; go: (route: string) => void; remove: (id: string) => void; saveError: string; restore: (list: V6Project[]) => void;
+}) {
+  return (<main className="convert-page studio-saved" id="main-content">
+    <nav className="convert-nav"><a href="/" onClick={event => follow(event, () => go('/'))}>الرئيسية</a></nav>
+    <header className="convert-heading"><h1>ملفاتي</h1><p>المشاريع المحفوظة على الجهاز ده.</p></header>
+    {!projects.length && <p className="convert-panel">لسه مفيش مشاريع محفوظة.</p>}
       {saveError && <p className="save-warn">⚠️ {saveError}</p>}
       {projects.length > 0 && (
         <section className="recent">
           <h2>ملفاتي <small>محفوظة على الجهاز ده</small></h2>
           {projects.map(p => (
             <div key={p.id} className="recent-item">
-              <a href={viewPath({ name: 'project', id: p.id })} onClick={event => follow(event, () => open(p.id))}>
+              <a href={viewPath({ name: 'project', id: p.id })} onClick={event => follow(event, () => go(viewPath({ name: 'project', id: p.id })))}>
                 <span>{p.kind === 'deck' ? '🎞️' : p.kind === 'lab' ? '🧪' : '📚'}</span>
                 <span className="r-title"><bdi dir="auto">{p.title}</bdi><small>{KIND_LABEL[p.kind]} · {when(p.updatedAt)}</small></span>
                 <span className={'pill ' + p.status}>{p.status === 'ready' ? 'جاهز' : p.status === 'working' ? 'شغال' : 'محتاج يكمل'}</span>
@@ -243,13 +269,6 @@ function Home({ projects, open, pick, convert, remove, saveError, restore }: { p
           ))}
         </section>
       )}
-      <section className="paths file-actions" aria-label="أدوات الملفات">
-        <button className="path path-deck" onClick={convert}>
-          <span className="path-icon" aria-hidden="true">🔄</span>
-          <span className="path-body"><strong>التحويل والإنشاء</strong><span>أنشئ مستند أو حوّل ملف بين PDF وWord وPowerPoint.</span></span>
-          <span className="arrow" aria-hidden="true">←</span>
-        </button>
-      </section>
       <section className="backup">
         {projects.length > 0 && <button onClick={() => backup(projects)}>💾 نزّل نسخة احتياطية من ملفاتي</button>}
         <label>📂 رجّع نسخة احتياطية<input type="file" accept="application/json,.json" hidden onChange={async e => {
@@ -589,6 +608,8 @@ function DeckForm({ back, start, research, originId }: { originId?: string; back
         <Field label="عدد الشرايح"><Stepper value={o.slides} min={5} max={HOMEWORK_LIMITS.deckSlides} onChange={v => set('slides', v)} unit="شريحة" /></Field>
         <Field label="اللغة"><Chips value={o.language} onChange={v => set('language', v)} options={[['English', 'English'], ['Arabic', 'العربية']]} /></Field>
       </div>
+      <details className="cover-box">
+        <summary>التصميم والصور والإعدادات الإضافية</summary>
       <Field label="ستايل التصميم">
         <div className="styles">{STYLES.map(s => (
           <button type="button" key={s.v} className={'style-card' + (o.style === s.v ? ' on' : '')} onClick={() => set('style', s.v)}>
@@ -621,6 +642,7 @@ function DeckForm({ back, start, research, originId }: { originId?: string; back
         ))}</div>
       </Field>}
       <label className="toggle"><input type="checkbox" checked={o.notes} onChange={e => set('notes', e.target.checked)} /> اكتب ملاحظات المتحدث (اللي هتقوله في كل شريحة)</label>
+      </details>
       <details className="cover-box">
         <summary>بيانات الغلاف (اختياري)</summary>
         <div className="grid2">

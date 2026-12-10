@@ -33,16 +33,11 @@ export default function ConvertPage({ tool, go, generate }: { tool?: Conversion;
         {meta && <Link href="/convert" go={go}>كل التحويلات</Link>}
       </nav>
       <header className="convert-heading">
-        <h1>{meta?.title ?? 'التحويل والإنشاء'}</h1>
-        <p>{meta?.description ?? 'اختار إنشاء مستند أو تحويل ملف جاهز.'}</p>
+        <h1>{meta?.title ?? 'تحويل الملفات'}</h1>
+        <p>{meta?.description ?? 'اختار الصيغة اللي عايز تحوّل لها.'}</p>
       </header>
-      {!meta && <section className="convert-list" aria-label="إنشاء ملفات">
-        <h2>إنشاء ملف</h2>
-        <Link href="/generate" go={go} className="convert-option"><strong>إنشاء PDF أو Word</strong><span>ابدأ بنص أو ملف Word.</span></Link>
-        <h2>تحويل ملف موجود</h2>
-      </section>}
-      {!meta && <a className="convert-option" href="/file-conversion.html#pdf"><strong>Word إلى PDF بنفس التنسيق</strong><span>احتفظ بالصور والجداول وراجع الصفحات قبل الطباعة</span></a>}
       {!meta && <div className="convert-list">
+        <a className="convert-option" href="/file-conversion.html#pdf"><span dir="ltr" className="convert-format">DOCX → PDF</span><strong>Word إلى PDF</strong><span>راجع شكل الصفحات والصور قبل حفظها.</span></a>
         {conversions.filter(option => option.id !== 'premium-pdf').map(option => <Link key={option.id} className="convert-option" href={'/convert/' + option.id} go={go}>
           <span dir="ltr" className="convert-format">{option.badge}</span>
           <strong>{option.title}</strong><span>{option.description}</span>

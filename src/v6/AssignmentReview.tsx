@@ -40,9 +40,7 @@ export function AssignmentReview() {
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(''); }
   }
-  return <details className="convert-panel" style={{ maxWidth: 860, margin: '16px auto' }}>
-    <summary><strong>راجع شغلي قبل التسليم</strong></summary>
-    <p>قارن المسودة بتعليمات الدكتور وشوف الدليل والتعديل المطلوب لكل شرط.</p>
+  return <section className="convert-panel" style={{ maxWidth: 860, margin: '16px auto' }}>
     <fieldset disabled={!!busy}>
       <label>تعليمات الدكتور<textarea rows={4} maxLength={6500} dir="auto" value={instructions} onChange={e => { setInstructions(e.target.value); setResult(null); }} /></label>
       <label>أو ارفع التعليمات<input type="file" accept=".pdf,.docx,.txt" onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (f) void load(f, 'instructions'); }} /></label>
@@ -59,5 +57,5 @@ export function AssignmentReview() {
       {item.suggestion && <p dir="auto">{item.suggestion}</p>}
     </li>)}</ol> : <p>ملقيناش شروط واضحة قابلة للمراجعة. اكتب كل شرط في سطر وجرب تاني.</p>)}
     <small>المراجعة بتقارن النص بالتعليمات. التنسيق والصور والمراجع تحتاج مراجعة منفصلة.</small>
-  </details>;
+  </section>;
 }

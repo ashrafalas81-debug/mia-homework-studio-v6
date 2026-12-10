@@ -15,7 +15,18 @@ function selectMode(){
   field('first').value='1';field('last').value='';
   field('hint').textContent=generateWord?'الصق نص أو ارفع ملف TXT · لحد ٩٠ ألف حرف':premium?'نص أو Word حتى ١٥ ميجا · ٤٠ صفحة بعد التصميم':doc?'Word حتى ١٥ ميجا · راجع المعاينة قبل الطباعة':'PDF حتى ٢٠ ميجا · كل صفحة بتتحفظ كصورة داخل الملف. '+(mode.value==='word'?'حتى ٣٠ صفحة':'حتى ٢٥ شريحة');
 }
-function readRoute(){const value=location.hash.slice(1);mode.value=['pdf','word','slides','premium','generate-word'].includes(value)?value:'premium';selectMode();}
+function readRoute(){
+  const value=location.hash.slice(1);
+  const explicit=['pdf','word','slides','premium','generate-word'].includes(value);
+  mode.value=explicit?value:'premium';
+  const linked=location.protocol.startsWith('http')&&explicit;
+  mode.closest('label')!.hidden=linked;
+  const heading=document.querySelector('h1')!;
+  heading.textContent=linked? mode.selectedOptions[0].text : 'أدوات الملفات';
+  const back=document.querySelector<HTMLAnchorElement>('#back')!;
+  back.href=mode.value==='generate-word'||mode.value==='premium'?'/generate':'/convert';
+  selectMode();
+}
 mode.onchange=()=>{location.hash=mode.value;};window.addEventListener('hashchange',readRoute);readRoute();
 if(location.protocol.startsWith('http'))field('back').hidden=false;
 for(const id of ['text','title','student','theme','first','last'])field(id).addEventListener('input',reset);

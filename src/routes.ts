@@ -3,6 +3,8 @@ import type { Kind } from './v6/types';
 export type Conversion = 'premium-pdf' | 'pdf-to-word' | 'pdf-to-powerpoint' | 'powerpoint-to-file';
 export type View =
   | { name: 'home' }
+  | { name: 'review' }
+  | { name: 'files' }
   | { name: 'generate' }
   | { name: 'form'; kind: Kind }
   | { name: 'project'; id: string }
@@ -14,6 +16,8 @@ export const formPaths: Record<Kind, string> = { research: '/research', deck: '/
 export function readView(path: string): View {
   const clean = path.replace(/\/+$/, '') || '/';
   if (clean === '/') return { name: 'home' };
+  if (clean === '/review') return { name: 'review' };
+  if (clean === '/files') return { name: 'files' };
   for (const kind of Object.keys(formPaths) as Kind[]) {
     if (clean === formPaths[kind]) return { name: 'form', kind };
   }
@@ -30,6 +34,8 @@ export function viewPath(view: View): string {
   if (view.name === 'form') return formPaths[view.kind];
   if (view.name === 'project') return '/projects/' + encodeURIComponent(view.id);
   if (view.name === 'convert') return view.tool ? '/convert/' + view.tool : '/convert';
+  if (view.name === 'review') return '/review';
+  if (view.name === 'files') return '/files';
   if (view.name === 'generate') return '/generate';
   return '/';
 }
