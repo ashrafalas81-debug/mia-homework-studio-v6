@@ -5,6 +5,7 @@
  * contents page with real page numbers, then rasterises each page at print quality.
  * Line spacing is tuned automatically so the page count matches what was requested.
  */
+import { projectReferences, researchReview } from './researchReview';
 import type { AcademicSection, Source } from '../../shared/model';
 import { cited, ref } from '../../shared/model';
 import { fontCss, findImage, rasterize } from './slides';
@@ -175,7 +176,7 @@ function blocks(p: V6Project, used: Source[], t: T, rtl: boolean, f: DocFormat):
   let num = 0;
   sections.forEach((s, si) => {
     const isAbstract = si === 0 && /^(abstract|summary|الملخص|ملخص)/i.test(s.heading.trim());
-    if (isAbstract && !f.abstract) return;
+    if (isAbstract && !f.abstract && !p.ro?.requiredHeadings?.includes(s.heading)) return;
     if (isAbstract) {
       list.push({ kind: 'html', html: `<div class="abs"><div class="lbl">${esc(s.heading)}</div>${s.paragraphs.map(x => `<p>${esc(cited(x.text, x.sourceIds, used, style))}</p>`).join('')}</div>` });
       return;
@@ -192,7 +193,7 @@ function blocks(p: V6Project, used: Source[], t: T, rtl: boolean, f: DocFormat):
         else list.push({ kind: 'p', text: part.lines.join(' ') + (last && tail ? ' ' + tail : '') });
       });
     });
-    s.tables.forEach((tb, k) => list.push({ kind: 'html', html: `<figure><table><thead><tr>${tb.headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${tb.rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table><figcaption><b>${rtl ? 'جدول' : 'Table'} ${num}.${k + 1}</b> ${esc(tb.title)}</figcaption></figure>` }));
+    s.tables.forEach((tb, k) => list.push({ kind: 'html', html: `<figure><table><thead><tr>${tb.headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${tb.rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table><figcaption><b>${rtl ? 'جدول' : 'Table'} ${num}.${k + 1}</b> ${esc(cited(tb.title, tb.sourceIds, used, style))}</figcaption></figure>` }));
     if (s.diagram) list.push({ kind: 'html', html: `<figure>${diagram(s.diagram, t)}<figcaption><b>${rtl ? 'شكل' : 'Figure'} ${num}</b> ${esc(s.diagram.title)}</figcaption></figure>` });
     const fig = (s as any).figure as { data: string; caption: string; credit: string; width: number; height: number } | undefined;
     if (fig?.data && /^data:image\/(jpeg|png|webp);base64,/.test(fig.data)) {
@@ -201,6 +202,8 @@ function blocks(p: V6Project, used: Source[], t: T, rtl: boolean, f: DocFormat):
     }
     if (s.keyPoint?.trim()) list.push({ kind: 'html', html: `<div class="kp">${icon('lightbulb', 22, t.accent)}<div><div class="lbl">${rtl ? 'النقطة الأهم' : 'Key point'}</div><div>${esc(s.keyPoint)}</div></div></div>` });
   });
+  const review = researchReview(p, used.length);
+  if (review.length) list.push({ kind: 'html', html: `<div class="abs">${review.map(message => `<p>${esc(message)}</p>`).join('')}</div>` });
   if (used.length) {
     tocNames.push(rtl ? 'المراجع' : 'References');
     list.push({ kind: 'sec', sec: tocNames.length - 1, html: `<h2 class="rh">${rtl ? 'المراجع' : 'References'}</h2>` });
@@ -259,8 +262,7 @@ function paginate(list: Block[], host: HTMLElement): { pages: string[]; secPage:
 
 /* ───────── page chrome ───────── */
 
-let footerText = '';
-function chrome(inner: string, title: string, label: string, n: number, total: number, t: T, f: DocFormat = DEFAULT_FORMAT) {
+function chrome(inner: string, title: string, label: string, n: number, total: number, t: T, f: DocFormat, footerText: string) {
   const pg = f.pageNumber === 'none' ? '' : `<span class="pg" dir="ltr">${n} / ${total}</span>`;
   return `<div class="hdr"><span>${esc(f.header || title)}</span><span>${esc(label)}</span></div><div class="content" style="top:${M.top}px;left:${M.side}px;width:${CW}px;height:${CH}px">${inner}</div><div class="ftr ${f.pageNumber === 'center' ? 'c' : f.pageNumber === 'start' ? 's' : ''}"><span class="brand">${esc(footerText)}</span>${pg}</div>`;
 }
@@ -268,7 +270,7 @@ function chrome(inner: string, title: string, label: string, n: number, total: n
 function coverPage(p: V6Project, t: T, rtl: boolean, image: string | null) {
   const c = p.cover;
   const lab = p.kind === 'lab';
-  const kind = rtl ? (lab ? 'تقرير معملي' : 'بحث أكاديمي') : (lab ? 'Laboratory Report' : 'Academic Research Paper');
+  const kind = rtl ? (lab ? 'تقرير معملي' : p.ro?.assignment ? 'تكليف دراسي' : 'بحث أكاديمي') : (lab ? 'Laboratory Report' : p.ro?.assignment ? 'Assignment' : 'Academic Research Paper');
   const L = rtl ? { student: 'إعداد', university: 'الجامعة', faculty: 'الكلية', course: 'المادة', professor: 'إشراف', date: 'التاريخ' } : { student: 'Prepared by', university: 'University', faculty: 'Faculty', course: 'Course', professor: 'Supervised by', date: 'Date' };
   const info = (['student', 'university', 'faculty', 'course', 'professor'] as const).filter(k => c[k]?.trim()).map(k => `<div><small>${L[k]}</small><b>${esc(c[k])}</b></div>`);
   info.push(`<div><small>${L.date}</small><b>${esc(c.date || new Date().toLocaleDateString(rtl ? 'ar-EG' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' }))}</b></div>`);
@@ -316,9 +318,9 @@ export async function layoutDocument(p: V6Project, st: DocStyle, f: DocFormat = 
   const t = themeOf(p, st);
   const rtl = p.ro?.language === 'Arabic';
   await ensureFonts(t);
-  const ids: string[] = [];
-  (p.sections || []).forEach(s => s?.paragraphs.forEach(x => x.sourceIds.forEach(id => { if (!ids.includes(id)) ids.push(id); })));
-  const used = ids.map(id => p.sources.find(s => s.id === id)!).filter(Boolean);
+  const sections = p.sections || [];
+  const hideAbstract = !f.abstract && /^(abstract|summary|الملخص|ملخص)/i.test(sections[0]?.heading.trim() || '');
+  const used = projectReferences(p, hideAbstract ? sections.slice(1) : sections);
   const { list, tocNames } = blocks(p, used, t, rtl, f);
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;left:-20000px;top:0;visibility:hidden;pointer-events:none';
@@ -351,18 +353,18 @@ ${f.css || ''}</style><div class="mp"><div class="content" style="top:${M.top}px
 export async function buildPremiumPdf(p: V6Project, st: DocStyle, onProgress: (text: string) => void) {
   onProgress('بصمم الصفحات…');
   const L = await layoutDocument(p, st);
-  footerText = p.cover.university || p.cover.faculty || '';
+  const footerText = p.cover.university || p.cover.faculty || '';
   const front = L.f.toc ? 2 : 1;
   const total = L.pages.length + front;
-  const label = L.rtl ? (p.kind === 'lab' ? 'تقرير معملي' : 'بحث أكاديمي') : (p.kind === 'lab' ? 'Laboratory Report' : 'Research Paper');
+  const label = L.rtl ? (p.kind === 'lab' ? 'تقرير معملي' : p.ro?.assignment ? 'تكليف دراسي' : 'بحث أكاديمي') : (p.kind === 'lab' ? 'Laboratory Report' : p.ro?.assignment ? 'Assignment' : 'Research Paper');
   let image: string | null = null;
   try { image = (await findImage(p.queries?.[0] || p.title))?.data || null; } catch { image = null; }
   const style = `${await fontCss({ headingFont: L.t.heading, bodyFont: L.t.body } as any, true)}\n${css(L.t, L.k, L.rtl)}
 ${L.f.css || ''}`;
   const htmlPages = [
     coverPage(p, L.t, L.rtl, image),
-    ...(L.f.toc ? [chrome(tocPage(L.tocNames, L.secPage, front + 1, L.rtl, L.f), p.title, label, 2, total, L.t, L.f)] : []),
-    ...L.pages.map((inner, i) => chrome(inner, p.title, label, i + front + 1, total, L.t, L.f)),
+    ...(L.f.toc ? [chrome(tocPage(L.tocNames, L.secPage, front + 1, L.rtl, L.f), p.title, label, 2, total, L.t, L.f, footerText)] : []),
+    ...L.pages.map((inner, i) => chrome(inner, p.title, label, i + front + 1, total, L.t, L.f, footerText)),
   ];
   const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -379,12 +381,15 @@ ${L.f.css || ''}`;
 /** Page images for the in-app preview of the designed PDF. */
 export async function previewPages(p: V6Project, st: DocStyle, max = 4) {
   const L = await layoutDocument(p, st);
-  footerText = p.cover.university || p.cover.faculty || '';
+  const footerText = p.cover.university || p.cover.faculty || '';
   const front = L.f.toc ? 2 : 1;
   const total = L.pages.length + front;
-  const label = L.rtl ? 'بحث أكاديمي' : 'Research Paper';
+  const label = p.ro?.assignment ? (L.rtl ? 'تكليف دراسي' : 'Assignment') : (L.rtl ? 'بحث أكاديمي' : 'Research Paper');
   const style = `${await fontCss({ headingFont: L.t.heading, bodyFont: L.t.body } as any, true)}\n${css(L.t, L.k, L.rtl)}
 ${L.f.css || ''}`;
-  const pages = [coverPage(p, L.t, L.rtl, null), ...(L.f.toc ? [chrome(tocPage(L.tocNames, L.secPage, front + 1, L.rtl, L.f), p.title, label, 2, total, L.t, L.f)] : []), ...L.pages.slice(0, Math.max(0, max - front)).map((inner, i) => chrome(inner, p.title, label, i + front + 1, total, L.t, L.f))];
+  const pages = [coverPage(p, L.t, L.rtl, null), ...(L.f.toc ? [chrome(tocPage(L.tocNames, L.secPage, front + 1, L.rtl, L.f), p.title, label, 2, total, L.t, L.f, footerText)] : []), ...L.pages.slice(0, Math.max(0, max - front)).map((inner, i) => chrome(inner, p.title, label, i + front + 1, total, L.t, L.f, footerText))];
   return { total, images: await Promise.all(pages.map(h => rasterize(h, style, PW, PH, 0.6, '#ffffff', L.rtl ? 'rtl' : 'ltr', 'mp'))) };
 }
+
+// Reuse the document layout primitives for student-supplied files.
+export { coverPage, css as documentCss, chrome as pageFrame, paginate as paginateBlocks };

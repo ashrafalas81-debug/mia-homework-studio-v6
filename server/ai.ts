@@ -10,7 +10,7 @@ export type Env = Partial<Record<
   'OPENROUTER_API_KEY' | 'OPENROUTER_ENABLED' | 'OPENROUTER_MODEL' | 'VISION_MODEL' |
   'PAID_GLOBAL_CAP_USD' | 'PAID_MAX_OPERATION_USD' | 'OWNER_PAID_ENABLED' |
   'SUPABASE_URL' | 'SUPABASE_ANON_KEY' | 'SUPABASE_SERVICE_ROLE_KEY' |
-  'ALLOW_LOCAL_MODE' | 'APP_ORIGIN' | 'NCBI_API_KEY' | 'REQUESTS_PER_HOUR' |
+  'OFFICE_CONVERTER_URL' | 'OFFICE_CONVERTER_TOKEN' | 'ALLOW_LOCAL_MODE' | 'APP_ORIGIN' | 'NCBI_API_KEY' | 'GOOGLE_VISION_API_KEY' | 'REQUESTS_PER_HOUR' |
   'AI_REQUESTS_PER_DAY' | 'SITES_AUTH_ENABLED' | 'OPENROUTER_BACKUP_MODELS' | 'OPENROUTER_FAST_MODEL' | 'OPENROUTER_DESIGN_MODEL' | 'MIA_MOCK_AI' | 'DAILY_RESEARCH_LIMIT' | 'DAILY_DECK_LIMIT' | 'DAILY_EDIT_LIMIT' | 'PAID_LEDGER_OPTIONAL', string>> & { DB?: BudgetDatabase };
 
 export class AIError extends Error {
@@ -593,6 +593,10 @@ export class Provider implements AIProvider {
     }
 
     const j: any = await r.json();
+    if (this.name === 'openrouter' && typeof j.usage?.cost === 'number') {
+      console.info('MIA_MODEL_USAGE', JSON.stringify({ model: this.model, costUsd: j.usage.cost,
+        inputTokens: j.usage.prompt_tokens, outputTokens: j.usage.completion_tokens, generationId: j.id }));
+    }
     if (j.choices?.[0]?.finish_reason === 'length' && tokens < 48000 && !(this as any)._lengthRetry) {
       const retryTokens = Math.min(64000, tokens * 2);
       await this.reserveRetry?.(retryTokens);
@@ -720,7 +724,7 @@ export async function reservePaidBudget(env: Env, userId: string | null, amount:
 export const DEFAULT_BACKUP_MODELS = 'qwen/qwen3.8-flash';
 const CHAIN_RETRY = ['CAPACITY_LIMIT', 'PROVIDER_UNAVAILABLE', 'MODEL_UNAVAILABLE', 'MODEL_FORBIDDEN', 'NO_COMPATIBLE_PROVIDER', 'INVALID_OUTPUT', 'OUTPUT_LIMIT', 'VISION_UNAVAILABLE', 'MODEL_OVER_BUDGET'];
 /** Ordered paid models: preferred role first, then the other role, then cheap strong backups (OPENROUTER_BACKUP_MODELS, comma separated). */
-export const DEFAULT_DESIGN_MODEL = 'anthropic/claude-sonnet-5.5';
+export const DEFAULT_DESIGN_MODEL = 'anthropic/claude-sonnet-4.6';
 export function modelChain(env: Env, role?: 'fast' | 'writer' | 'designer', vision = false) {
   const writer = env.OPENROUTER_MODEL || DEFAULT_WRITER_MODEL;
   const fast = env.OPENROUTER_FAST_MODEL || DEFAULT_FAST_MODEL;
@@ -735,9 +739,9 @@ export async function route<T>(
   env: Env, schema: z.ZodType<T>, system: string, user: string, tokens: number,
   allowPaid: boolean, userId: string | null, signal?: AbortSignal,
   request: typeof fetch = fetch, preferPaid = false, imageData?: string,
-  opts: { role?: 'fast' | 'writer' | 'designer'; effort?: 'low' | 'medium' | 'high' } = {}
+  opts: { role?: 'fast' | 'writer' | 'designer'; effort?: 'low' | 'medium' | 'high'; cap?: number; onlyModel?: string; freeOnly?: boolean } = {}
 ) {
-  const paidAllowed = env.OPENROUTER_ENABLED === 'true' &&
+  const paidAllowed = !opts.freeOnly && env.OPENROUTER_ENABLED === 'true' &&
     (allowPaid || env.OWNER_PAID_ENABLED === 'true') && !!env.OPENROUTER_API_KEY;
   const paidOnce = async (model: string | undefined) => {
     let reserved = 0;
@@ -745,6 +749,7 @@ export async function route<T>(
     const p = new Provider('openrouter', env, request, model, imageData, opts.effort || 'low', async retryTokens => {
       const estimate = await p.estimateCost(input, retryTokens);
       const extra = estimate === null ? NaN : estimate + (imageData ? 0.01 : 0);
+      if (opts.cap !== undefined) throw new AIError('BUDGET_EXHAUSTED', 'The capped request cannot be expanded.', 429);
       const operationCap = Number(env.PAID_MAX_OPERATION_USD || 0.25);
       if (!Number.isFinite(extra) || reserved + extra > operationCap)
         throw new AIError('BUDGET_EXHAUSTED', 'The expanded response exceeds the per-operation spending limit.', 429);
@@ -753,21 +758,29 @@ export async function route<T>(
     });
     await p.getCapabilities();
     if (imageData && !(await p.getCapabilities()).vision) throw new AIError('VISION_UNAVAILABLE', 'The configured model does not support image understanding.', 503);
-    const amount = await p.estimateCost(input, tokens);
+    let outputTokens = tokens;
+    if (opts.cap !== undefined) {
+      const maxBytes = new TextEncoder().encode(input).length + 384;
+      const price = (await p.getCapabilities()).pricing;
+      if (!price || price.prompt < 0 || price.completion <= 0) throw new AIError('PAID_DISABLED', 'Capped price unavailable.', 503);
+      outputTokens = Math.min(tokens, Math.floor((opts.cap - maxBytes * price.prompt) / price.completion));
+      if (outputTokens < 160) throw new AIError('MODEL_OVER_BUDGET', 'Input exceeds the capped model budget.', 429);
+    }
+    const amount = await p.estimateCost(input, outputTokens);
     if (amount === null) throw new AIError('PAID_DISABLED', 'Fallback pricing is unavailable.', 503);
-    reserved = amount + (imageData ? 0.01 : 0);
+    reserved = (opts.cap ?? amount) + (imageData ? 0.01 : 0);
     const operationCap = Number(env.PAID_MAX_OPERATION_USD || 0.25);
     if (Number.isFinite(operationCap) && operationCap > 0 && reserved > operationCap)
       throw new AIError('MODEL_OVER_BUDGET', 'This model exceeds the operation budget; trying an alternative.', 429);
     await reservePaidBudget(env, userId, reserved);
     signal?.throwIfAborted();
-    const result = await p.generateStructured(schema, system, user, tokens, signal);
+    const result = await p.generateStructured(schema, system, user, outputTokens, signal);
     return { ...result, reservedCostUsd: reserved };
   };
   const paid = async () => {
     if (!ledgerOptional(env) && (!userId || (!env.DB && (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY))))
       throw new AIError('PAID_DISABLED', 'Paid AI requires an authenticated durable budget ledger.', 503);
-    const chain = modelChain(env, opts.role, !!imageData);
+    const chain = opts.onlyModel ? [opts.onlyModel] : modelChain(env, opts.role, !!imageData);
     let last: unknown;
     for (const m of chain) {
       try { return await paidOnce(m); }
@@ -784,7 +797,7 @@ export async function route<T>(
     attemptedPaid = true;
     try { return await paid(); }
     catch (e) {
-      if (imageData || !env.GROQ_API_KEY || !(e instanceof AIError) ||
+      if (opts.role === 'designer' && opts.cap !== undefined || imageData || !env.GROQ_API_KEY || !(e instanceof AIError) ||
           !['CAPACITY_LIMIT', 'PROVIDER_UNAVAILABLE', 'MODEL_UNAVAILABLE', 'MODEL_FORBIDDEN', 'KEY_REJECTED', 'PAID_DISABLED', 'NO_COMPATIBLE_PROVIDER', 'INVALID_OUTPUT', 'OUTPUT_LIMIT', 'MODEL_OVER_BUDGET', 'BUDGET_EXHAUSTED'].includes(e.code)) throw e;
     }
   }

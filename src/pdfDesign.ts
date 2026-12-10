@@ -127,7 +127,7 @@ export async function buildPdf(p: Project, loadFont: (name: string) => Promise<A
     for (const tb of s.tables) {
       need(25);
       tableNo++;
-      write(`${rtl ? 'جدول' : 'Table'} ${tableNo}: ${tb.title}`, 9.5, { bold: true, color: primary, gap: 1.5 });
+      write(`${rtl ? 'جدول' : 'Table'} ${tableNo}: ${cited(tb.title, tb.sourceIds, sources, p.settings.citationStyle)}`, 9.5, { bold: true, color: primary, gap: 1.5 });
       // Arabic: columns run right-to-left, and cells are drawn by us (autotable re-reverses Arabic glyphs).
       const head = rtl ? [tb.headers.slice().reverse()] : [tb.headers];
       const body = rtl ? tb.rows.map(r => r.slice().reverse()) : tb.rows;

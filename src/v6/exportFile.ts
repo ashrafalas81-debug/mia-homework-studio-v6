@@ -7,18 +7,27 @@ import { themeOf } from './engine';
 import type { V6Project } from './types';
 
 export const FILE_LABELS: Record<string, string> = {
-  premium_pdf: '✨ PDF Premium', classic_pdf: '📄 PDF كلاسيكي', word: '📘 Word', pptx: '🎞️ PowerPoint', deck_pdf: '📕 PDF العرض',
+  premium_pdf: '✨ PDF Premium', classic_pdf: '📄 PDF كلاسيكي', word: '📘 Word Premium', pptx: '🎞️ PowerPoint', deck_pdf: '📕 PDF العرض',
 };
 export const filesFor = (p: V6Project) => (p.kind === 'deck' ? ['pptx', 'deck_pdf'] : ['premium_pdf', 'classic_pdf', 'word']);
 
 export async function exportFile(p: V6Project, kind: string, progress: (s: string) => void): Promise<string> {
-  const name = filename(p.title);
+  if (p.status === 'working') throw new Error('استنى لحد ما العملية الحالية تخلص قبل التحميل.');
+  const total = p.kind === 'deck' ? p.slides?.length || 0 : p.outline?.length || 0;
+  const available = p.kind === 'deck' ? p.slides?.filter(slide => slide.status === 'done' && slide.html).length : p.sections?.filter(Boolean).length;
+  if (!available) throw new Error('مفيش محتوى جاهز للتحميل لسه.');
+  const requested = p.kind === 'deck' ? p.dk?.slides || total : total;
+  const missingImages = p.kind === 'deck' ? (p.slides || []).flatMap((slide, index) => slide.visualReview === 'needs-image' ? [index + 1] : []) : [];
+  const partial = available < total || total !== requested;
+  if (partial && !confirm(`الملف الحالي فيه ${available} من ${requested} أجزاء. تحب تنزّله كمسودة؟`)) return 'تم إلغاء التحميل';
+  if (missingImages.length && !confirm('فيه شرائح محتاجة صورة مطابقة: ' + missingImages.join('، ') + '. تنزّلها كمسودة؟')) return 'تم إلغاء التحميل';
+  const name = filename(p.title) + (partial || missingImages.length ? '-draft' : '');
   const rtl = (p.ro?.language || p.dk?.language) === 'Arabic';
   if (kind === 'premium_pdf') {
     const { buildPremiumPdf } = await import('./docDesign');
     const r = await buildPremiumPdf(p, p.docStyle || DEFAULT_DOC_STYLE, progress);
     download(r.blob, name + '.pdf');
-    return `PDF جاهز: ${r.pages} صفحة${p.ro && r.pages !== p.ro.pages ? ` (طلبت ${p.ro.pages})` : ''}`;
+    return `PDF جاهز: ${r.pages} صفحة${p.ro && r.pages !== p.ro.pages ? ` (العدد المطلوب ${p.ro.pages})` : ''}`;
   }
   if (kind === 'classic_pdf') { progress('بجهز PDF…'); const r = await researchPdf(p); download(r.blob, name + '-classic.pdf'); return `PDF كلاسيكي جاهز: ${r.pages} صفحة`; }
   if (kind === 'word') { progress('بجهز Word…'); download(await researchWord(p), name + '.docx'); return 'ملف Word جاهز'; }

@@ -4,12 +4,15 @@
  */
 import type { AcademicSection, Source } from '../../shared/model';
 import { ref } from '../../shared/model';
+import { projectReferences, researchReview } from './researchReview';
 import { api } from '../store';
 import { fillImages } from './slides';
+import { visualPlan } from './visualPlan';
+import { curatedVisuals, embedCuratedImage, planetPortrait } from './curatedVisuals';
 import { DEFAULT_STYLE, effectiveTheme, FONT_PAIRS, normalize, PALETTES, renderTemplate } from './templates';
 import { DEFAULT_DOC_STYLE, DEFAULT_FORMAT } from './docDesign';
 import { filesFor } from './exportFile';
-import type { DeckTheme, Msg, SlideState, V6Project } from './types';
+import type { DeckTheme, Figure, Msg, SlideState, V6Project } from './types';
 
 export type Ctx = {
   get: () => V6Project;
@@ -24,21 +27,33 @@ const post = (path: string, body: any, signal?: AbortSignal) => api('v6/' + path
 export async function pool<T>(items: T[], n: number, fn: (item: T, i: number) => Promise<void>) {
   let next = 0;
   const errors: unknown[] = [];
+  let cancelled: unknown;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
-    while (next < items.length) {
+    while (!cancelled && next < items.length) {
       const i = next++;
-      try { await fn(items[i], i); } catch (e) { errors.push(e); if ((e as any)?.name === 'AbortError') throw e; }
+      try {
+        await fn(items[i], i);
+      } catch (e) {
+        if ((e as Error)?.name === 'AbortError') cancelled = e;
+        else errors.push(e);
+      }
     }
   }));
+  if (cancelled) throw cancelled;
   return errors;
 }
 
-async function retry<T>(fn: () => Promise<T>, tries = 2): Promise<T> {
-  let last: unknown;
-  for (let i = 0; i < tries; i++) {
-    try { return await fn(); } catch (e) { last = e; if ((e as any)?.name === 'AbortError') throw e; await new Promise(r => setTimeout(r, 1200 * (i + 1))); }
+async function retry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    const e = error as Error & { status?: number; code?: string };
+    const transient = e instanceof TypeError || [502, 503, 504].includes(e.status ?? 0)
+      || e.code === 'CAPACITY_LIMIT';
+    if (e.name === 'AbortError' || !transient || ['PAID_DISABLED', 'QUOTA_UNAVAILABLE', 'NO_SOURCES', 'VISION_UNAVAILABLE'].includes(e.code ?? '')) throw error;
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    return fn();
   }
-  throw last;
 }
 
 const ar = (p: V6Project) => (p.ro?.language || p.dk?.language) === 'Arabic';
@@ -58,40 +73,55 @@ export function distribute(sources: Source[], sections: number, per = 8) {
 
 const slim = (s: Source) => ({ id: s.id, title: s.title, year: s.year, abstract: s.abstract.slice(0, 1400) });
 
-async function writeSection(ctx: Ctx, i: number, given: Source[], instruction?: string) {
+async function writeSection(ctx: Ctx, i: number, given: Source[], instruction?: string, edit?: { editRequest: string; editMaterials: { name: string; text: string }[] }) {
   const p = ctx.get();
   const res = await retry(() => post('research/section', {
     options: p.ro, title: p.title, outline: p.outline!.map(o => o.heading), section: p.outline![i], index: i,
+    ...edit,
     sourceIds: given.map(s => s.id), sources: given.map(slim),
     ...(instruction ? { instruction, previous: (({ figure: _f, ...rest }: any) => rest)(p.sections![i] || {}) } : {}),
   }, ctx.signal));
-  ctx.update(q => { const fig = (q.sections![i] as any)?.figure; q.sections![i] = fig ? { ...res.section, figure: fig } : res.section; });
+  ctx.signal.throwIfAborted();
+  ctx.update(q => {
+    const old = q.sections![i] as (AcademicSection & { figure?: Figure }) | null;
+    q.sections![i] = old?.figure ? { ...res.section, figure: old.figure } : res.section;
+    if (old) delete q.citationReview?.[old.id];
+    if (res.droppedCitations) (q.citationReview ??= {})[res.section.id] = res.droppedCitations;
+  });
 }
 
 export async function runResearch(ctx: Ctx) {
   const o = ctx.get().ro!;
   ctx.progress('بخطط هيكل البحث…');
-  const plan = await retry(() => post('research/plan', o, ctx.signal));
-  ctx.update(p => { p.title = plan.title; p.outline = plan.sections; p.queries = plan.queries; p.sections = plan.sections.map(() => null); });
+  const plan = await post('research/plan', o, ctx.signal);
+  ctx.update(p => { p.title = plan.title; p.outline = plan.sections; p.queries = plan.queries; p.sections = plan.sections.map(() => null); p.citationReview = {}; p.sources = []; });
   ctx.say(`خطة البحث جاهزة: **${plan.sections.length} أجزاء** بحوالي **${plan.totalWords} كلمة** عشان يطلع ${o.pages} صفحة.`, 'progress');
 
-  let sources: Source[] = [];
-  if (o.sourceMode !== 'none') {
+  await completeResearch(ctx);
+}
+
+async function completeResearch(ctx: Ctx) {
+  const p = ctx.get();
+  const o = p.ro!;
+  const outline = p.outline!;
+  let sources = p.sources;
+  if (o.sourceMode !== 'none' && !sources.length) {
     ctx.progress(o.sourceMode === 'scientific' ? 'بدوّر في PubMed و Europe PMC على مراجع حقيقية…' : 'بدوّر في قواعد البيانات الأكاديمية على مراجع حقيقية…');
     const want = Math.min(40, Math.max(o.minRefs + 6, 12));
-    const r = await retry(() => post('sources', { queries: plan.queries.slice(0, 5), mode: o.sourceMode, recentYears: o.recentYears, want }, ctx.signal));
+    const r = await retry(() => post('sources', { queries: (p.queries?.length ? p.queries : [o.topic.slice(0, 200)]).slice(0, 5), mode: o.sourceMode, recentYears: o.recentYears, want }, ctx.signal));
     sources = r.sources;
     ctx.update(p => { p.sources = sources; });
     const short = sources.length < o.minRefs;
     ctx.say(`لقيت **${sources.length} مرجع حقيقي** من ${r.via}، كلهم ليهم ملخص منشور واتأكدت إنهم موجودين فعلًا.${short ? ` ده أقل من الـ ${o.minRefs} اللي طلبتهم، فهكمّل بالموجود ومش هألّف أي مرجع.` : ''}`, short ? 'error' : 'progress');
   }
 
-  const per = distribute(sources, plan.sections.length, Math.max(6, Math.ceil((o.minRefs * 2) / plan.sections.length) + 3));
-  let done = 0;
-  ctx.progress(`بكتب الأجزاء مع بعض… 0/${plan.sections.length}`);
-  const errors = await pool(plan.sections, 4, async (_s, i) => {
+  const per = distribute(sources, outline.length, Math.max(6, Math.ceil((o.minRefs * 2) / outline.length) + 3));
+  const missing = p.sections!.flatMap((section, i) => section ? [] : [i]);
+  let done = outline.length - missing.length;
+  ctx.progress(`بكتب الأجزاء مع بعض… ${done}/${outline.length}`);
+  const errors = await pool(missing, 4, async i => {
     await writeSection(ctx, i, per[i]);
-    ctx.progress(`بكتب الأجزاء مع بعض… ${++done}/${plan.sections.length}`);
+    ctx.progress(`بكتب الأجزاء مع بعض… ${++done}/${outline.length}`);
   });
   finishResearch(ctx, errors.length);
 }
@@ -100,31 +130,27 @@ function finishResearch(ctx: Ctx, failed: number) {
   const p = ctx.get();
   const written = p.sections!.filter(Boolean) as AcademicSection[];
   const words = written.reduce((n, s) => n + wordsIn(s), 0);
-  const cited = new Set(written.flatMap(s => [...s.paragraphs.flatMap(x => x.sourceIds), ...s.tables.flatMap(t => t.sourceIds)]));
-  ctx.update(q => { q.status = failed ? 'error' : 'ready'; q.progress = ''; q.lastError = failed ? `${failed} أجزاء وقفت بسبب ضغط أو خطأ مؤقت في خدمة الذكاء الاصطناعي` : ''; });
-  if (failed) ctx.say(`اتكتب ${written.length} من ${p.sections!.length} أجزاء. فيه ${failed} جزء وقف بسبب ضغط على خدمة الذكاء الاصطناعي — اكتب "كمّل" وأنا أكمّله.`, 'error');
-  else ctx.say(`البحث جاهز ✅\n- **${words.toLocaleString('en')} كلمة** في ${written.length} أجزاء\n- **${cited.size} مرجع** مستخدم فعلًا جوه الكلام${p.ro!.sourceMode !== 'none' ? ` (${p.ro!.citationStyle})` : ''}\n\nتقدر تنزّله PDF أو Word، أو قولّي أعدّل إيه. مثال: "الجزء التالت ناشف زوّد أمثلة" أو "ضيف جزء عن العلاج الطبيعي".`, 'success', ['premium_pdf', 'word']);
+  const cited = projectReferences(p);
+  const review = researchReview(p);
+  const missing = p.sections!.length - written.length;
+  ctx.update(q => { q.status = failed ? 'error' : 'ready'; q.progress = ''; q.lastError = failed ? `فيه ${missing} أجزاء ما اكتملتش` : ''; });
+  if (failed) ctx.say(`اتكتب ${written.length} من ${p.sections!.length} أجزاء. الأجزاء المكتوبة محفوظة. اكتب «كمّل» عشان تعيد محاولة الأجزاء الناقصة.`, 'error', ['resume']);
+  else ctx.say(`${review.length ? 'مسودة البحث جاهزة للمراجعة' : 'البحث جاهز ✅'}\n- **${words.toLocaleString('en')} كلمة** في ${written.length} أجزاء\n- **${cited.length} مرجع** مستخدم فعلًا جوه الكلام${p.ro!.sourceMode !== 'none' ? ` (${p.ro!.citationStyle})` : ''}${review.length ? '\n\n' + review.join('\n') : ''}\n\nتقدر تنزّله PDF أو Word، أو قولّي أعدّل إيه. مثال: "الجزء التالت ناشف زوّد أمثلة" أو "ضيف جزء عن العلاج الطبيعي".`, 'success', ['premium_pdf', 'word']);
 }
 
 export async function resumeResearch(ctx: Ctx) {
   const p = ctx.get();
-  if (!p.sections?.some(Boolean)) return runResearch(ctx); // stopped before any part was written: start clean
-  const missing = p.sections!.map((s, i) => (s ? -1 : i)).filter(i => i >= 0);
-  if (!missing.length) return finishResearch(ctx, 0);
-  const per = distribute(p.sources, p.outline!.length);
-  ctx.update(q => { q.status = 'working'; });
-  const errors = await pool(missing, 3, async i => writeSection(ctx, i, per[i]));
-  finishResearch(ctx, errors.length);
+  if (!p.outline?.length || !p.sections) return runResearch(ctx);
+  await completeResearch(ctx);
 }
 
 export function referenceList(p: V6Project) {
-  const ids = new Set((p.sections || []).filter(Boolean).flatMap(s => s!.paragraphs.flatMap(x => x.sourceIds)));
-  return p.sources.filter(s => ids.has(s.id)).map(s => ref(s, p.ro?.citationStyle || 'APA'));
+  return projectReferences(p).map(s => ref(s, p.ro?.citationStyle || 'APA'));
 }
 
 /* ───────────────────────── Presentation ───────────────────────── */
 
-const STYLE_PALETTE: Record<string, string> = { clinical: 'clinical', modern: 'navy', academic: 'ivory', bold: 'bold' };
+const STYLE_PALETTE: Record<string, string> = { clinical: 'clinical', modern: 'deep-blue', academic: 'ivory', bold: 'bold' };
 
 export function baseTheme(p: V6Project): DeckTheme {
   const pal = PALETTES.find(x => x.id === STYLE_PALETTE[p.dk?.style || 'clinical'])!.theme;
@@ -139,7 +165,30 @@ const refsText = (p: V6Project) => p.sources.slice(0, 20).map(s => `${s.id} = ${
 async function drawSlide(p: V6Project, i: number) {
   const s = p.slides![i];
   if (!s.data || s.custom) return s.html;
-  return fillImages(renderTemplate(s.data, i + 1, p.slides!.length, p.style || DEFAULT_STYLE, p.dk?.language === 'Arabic', p.coverInfo || { presenter: '', institution: '', date: '' }, p.title));
+  const need = visualPlan(s.plan);
+  const data = { ...s.data };
+  data.imageQuery = '';
+  const chosen = s.plan.imageIndex === undefined ? undefined : p.dk?.images?.[s.plan.imageIndex];
+  if (!data.userImage && !data.hideImage && chosen?.src.startsWith('/')) {
+    data.userImage = await embedCuratedImage(chosen.src).catch(() => '');
+    if (data.userImage) data.imageCredit = chosen.credit;
+  }
+  const verifiedAsset = planetPortrait(s.plan.title) || (need.allowGray ? curatedVisuals(s.plan.title)[0] : undefined);
+  let review: SlideState['visualReview'] = data.userImage ? 'student' : need.required ? 'needs-image' : 'not-required';
+  if (!data.userImage && !data.hideImage && (p.dk?.imagery === 'photos' || p.dk?.imagery === 'mixed') && verifiedAsset && (!p.dk?.hybrid || p.dk.images === undefined)) {
+    const image = await embedCuratedImage(verifiedAsset.full).catch(() => '');
+    if (image) {
+      data.userImage = image;
+      data.imageCredit = verifiedAsset.credit;
+      if (data.layout !== 'cover') data.layout = 'image_points';
+      review = 'verified';
+    }
+  }
+  if (!data.userImage && ['image_points', 'image_full'].includes(data.layout)) {
+    data.layout = data.items.length >= 2 ? 'cards' : 'section';
+  }
+  s.visualReview = review;
+  return fillImages(renderTemplate(data, i + 1, p.slides!.length, p.style || DEFAULT_STYLE, p.dk?.language === 'Arabic', p.coverInfo || { presenter: '', institution: '', date: '' }, p.title), false);
 }
 
 /** Re-renders every template slide after a style, cover, order or text change. No AI call. */
@@ -151,23 +200,48 @@ export async function redraw(ctx: Ctx, only?: number[]) {
   ctx.update(q => idx.forEach((i, k) => { if (q.slides![i] && !q.slides![i].custom && q.slides![i].data) q.slides![i].html = htmls[k]; }));
 }
 
-async function fillBatch(ctx: Ctx, idx: number[], instruction?: string) {
+async function fillBatch(ctx: Ctx, idx: number[], instruction?: string, freeOnly = false) {
   const p = ctx.get();
   const dk = p.dk!;
   ctx.update(q => idx.forEach(i => { q.slides![i].status = 'working'; }));
   try {
-    const res = await retry(() => post('deck/fill', {
+    const fill = () => post('deck/fill', {
       language: dk.language, audience: dk.audience, notes: dk.notes, imagery: dk.imagery, deckTitle: p.title,
-      slides: idx.map(i => ({ number: i + 1, ...p.slides![i].plan })),
+      slides: idx.map(i => {
+        const { title, layout, content, keyMessage } = p.slides![i].plan;
+        return dk.hybrid && !instruction ? { number: i + 1, title, layout, content: content || keyMessage } : { number: i + 1, ...p.slides![i].plan };
+      }),
+      hybrid: dk.hybrid && !instruction ? true : undefined,
+      freeOnly: freeOnly || undefined,
       ...(instruction ? { instruction, current: idx.map(i => ({ ...p.slides![i].data, notes: p.slides![i].notes })) } : {}),
       referencesText: refsText(p),
-    }, ctx.signal));
-    ctx.update(q => idx.forEach((i, k) => {
-      const { notes, ...data } = res.slides[k];
-      q.slides![i] = { ...q.slides![i], data: normalize(data), custom: false, notes: notes || q.slides![i].notes, status: 'done', error: undefined };
-      q.slides![i].plan.layout = q.slides![i].data!.layout;
-    }));
-    await redraw(ctx, idx);
+    }, ctx.signal);
+    const res = dk.hybrid && !instruction ? await fill() : await retry(fill);
+    const current = ctx.get();
+    const slides = idx.map((i, k): SlideState => {
+      const { notes, ...content } = res.slides[k];
+      const previous = current.slides![i];
+      const data = normalize(content);
+      if (previous.plan.lockedTitle) data.title = previous.plan.title;
+      const chosen = previous.plan.imageIndex === undefined ? undefined : dk.images?.[previous.plan.imageIndex];
+      if (chosen && !previous.data) {
+        data.userImage = chosen.src.startsWith('/') ? '' : chosen.src;
+        data.imageCredit = chosen.credit;
+        data.layout = data.items.length >= 2 ? 'image_points' : 'image_full';
+      }
+      if (previous.data?.hideImage) data.hideImage = true;
+      if (previous.data?.userImage) {
+        data.userImage = previous.data.userImage;
+        data.imageCredit = previous.data.imageCredit;
+        data.layout = previous.data.layout;
+      }
+      return { ...previous, plan: { ...previous.plan, layout: data.layout }, data, custom: false, notes: notes || previous.notes, status: 'done', error: undefined };
+    });
+    const next = { ...current, slides: [...current.slides!] };
+    idx.forEach((i, k) => { next.slides[i] = slides[k]; });
+    const html = await Promise.all(idx.map(i => drawSlide(next, i)));
+    ctx.signal.throwIfAborted();
+    ctx.update(q => idx.forEach((i, k) => { q.slides![i] = { ...slides[k], html: html[k] }; }));
   } catch (e) {
     ctx.update(q => idx.forEach(i => { q.slides![i].status = q.slides![i].html ? 'done' : 'error'; q.slides![i].error = (e as Error).message; }));
     throw e;
@@ -187,7 +261,8 @@ async function designBatch(ctx: Ctx, idx: number[], instruction?: string) {
       ...(instruction ? { instruction, current: idx.map(i => p.slides![i].html) } : {}),
       referencesText: refsText(p),
     }, ctx.signal));
-    const filled = await Promise.all(res.slides.map((s: any) => fillImages(s.html)));
+    const filled = await Promise.all(res.slides.map((s: any) => fillImages(s.html, false)));
+    ctx.signal.throwIfAborted();
     ctx.update(q => idx.forEach((i, k) => { q.slides![i] = { ...q.slides![i], html: filled[k], notes: res.slides[k].notes, custom: true, status: 'done', error: undefined }; }));
   } catch (e) {
     ctx.update(q => idx.forEach(i => { q.slides![i].status = q.slides![i].html ? 'done' : 'error'; q.slides![i].error = (e as Error).message; }));
@@ -201,20 +276,20 @@ function chunks(list: number[], size: number) {
   return out;
 }
 
-async function produce(ctx: Ctx, idx: number[], label: string) {
+async function produce(ctx: Ctx, idx: number[], label: string, freeOnly = false) {
   const p = ctx.get();
-  const custom = idx.filter(i => p.slides![i].plan.custom && p.dk!.premium);
+  const custom = idx.filter(i => !p.slides![i].data && p.slides![i].plan.custom && p.dk!.premium && !p.dk!.hybrid && !visualPlan(p.slides![i].plan).required);
   const normal = idx.filter(i => !custom.includes(i));
   const jobs: (() => Promise<void>)[] = [
-    ...chunks(normal, 5).map(b => () => fillBatch(ctx, b)),
-    ...custom.map(i => () => designBatch(ctx, [i]).catch(() => fillBatch(ctx, [i]))),
+    ...chunks(normal, 5).map(b => () => fillBatch(ctx, b, undefined, freeOnly)),
+    ...custom.map(i => () => designBatch(ctx, [i]).catch(() => { ctx.signal.throwIfAborted(); return fillBatch(ctx, [i]); })),
   ];
   let done = 0;
   ctx.progress(`${label} 0/${idx.length}`);
   return pool(jobs, 4, async job => { await job(); done = ctx.get().slides!.filter((s, i) => idx.includes(i) && s.status === 'done').length; ctx.progress(`${label} ${done}/${idx.length}`); });
 }
 
-export async function runDeck(ctx: Ctx) {
+export async function runDeck(ctx: Ctx, freeOnly = false) {
   const dk = ctx.get().dk!;
   let sources: Source[] = ctx.get().sources;
   if (dk.withSources) {
@@ -224,10 +299,29 @@ export async function runDeck(ctx: Ctx) {
       sources = r.sources;
       ctx.update(p => { p.sources = sources; });
       ctx.say(`لقيت **${sources.length} مرجع حقيقي** هبني عليهم الأرقام والمعلومات.`, 'progress');
-    } catch { ctx.say('مقدرتش أوصل لقواعد البيانات دلوقتي، فهكمّل العرض من المحتوى اللي عندي من غير أرقام محتاجة مرجع.', 'error'); }
+    } catch { ctx.signal.throwIfAborted(); ctx.say('مقدرتش أوصل لقواعد البيانات دلوقتي، فهكمّل العرض من المحتوى اللي عندي من غير أرقام محتاجة مرجع.', 'error'); }
   }
   ctx.progress('بخطط قصة العرض واختار تصميم كل شريحة…');
-  const plan = await retry(() => post('deck/plan', { topic: dk.topic, content: dk.content, slides: dk.slides, language: dk.language, style: dk.style, imagery: dk.imagery, notes: dk.notes, audience: dk.audience, premium: dk.premium, sources: sources.map(slim) }, ctx.signal));
+  const plan = await post('deck/plan', { topic: dk.topic, content: dk.content, slides: dk.slides, language: dk.language, style: dk.style, imagery: dk.imagery, notes: dk.notes, audience: dk.audience, premium: dk.premium && !dk.hybrid, hybrid: dk.hybrid || undefined, freeOnly: freeOnly || undefined, sources: sources.slice(0, 30).map(slim) }, ctx.signal);
+  if (dk.hybrid && !freeOnly) {
+    try {
+      const art = await post('deck/visual-plan', {
+        slides: plan.slides.map((slide: SlideState['plan']) => slide.title.slice(0, 85)),
+        images: (dk.images || []).map(image => image.title.slice(0, 90)),
+      }, ctx.signal);
+      for (const { slide, layout } of art.designs) plan.slides[slide - 1].layout = layout;
+      for (const { slide, image } of art.images) {
+        plan.slides[slide - 1].imageIndex = image;
+        plan.slides[slide - 1].layout = 'image_points';
+      }
+      const used = new Set(art.images.map((item: { image: number }) => item.image));
+      const unused = (dk.images || []).filter((_, i) => !used.has(i));
+      if (unused.length) ctx.say(`صور محتاجة توزيع يدوي: ${unused.map(image => image.title).join('، ')}`, 'progress');
+    } catch {
+      ctx.signal.throwIfAborted();
+      ctx.say('مراجعة التصميم ما اكتملتش داخل الميزانية. هكمّل بالقوالب الموجودة. الصور المختارة تقدر تضيفها يدويًا.', 'progress');
+    }
+  }
   ctx.update(p => {
     p.title = plan.title; p.subtitle = plan.subtitle;
     p.theme = baseTheme(p); p.style = p.style || { ...DEFAULT_STYLE };
@@ -235,24 +329,32 @@ export async function runDeck(ctx: Ctx) {
   });
   const custom = plan.slides.filter((s: any) => s.custom).length;
   ctx.say(`خطة العرض جاهزة: **${plan.slides.length} شريحة**${custom ? `، منهم ${custom} برسومات مخصصة (Premium)` : ''}. ببدأ أكتب وأصمم…`, 'progress');
-  const errors = await produce(ctx, plan.slides.map((_: unknown, i: number) => i), 'بصمم الشرايح…');
+  const errors = await produce(ctx, plan.slides.map((_: unknown, i: number) => i), 'بصمم الشرايح…', freeOnly);
   finishDeck(ctx, errors.length);
 }
 
 function finishDeck(ctx: Ctx, failed: number) {
   const p = ctx.get();
-  const ok = p.slides!.filter(s => s.status === 'done').length;
-  ctx.update(q => { q.status = failed ? 'error' : 'ready'; q.progress = ''; q.lastError = failed ? `${failed} شرايح وقفت بسبب ضغط أو خطأ مؤقت في خدمة الذكاء الاصطناعي` : ''; });
-  if (failed) ctx.say(`اتصمم ${ok} من ${p.slides!.length} شريحة. الباقي وقف بسبب ضغط على الخدمة — اكتب "كمّل" وأنا أكمّله.`, 'error');
+  const ok = p.slides!.filter(s => s.status === 'done' && s.html).length;
+  const missing = p.slides!.length - ok;
+  ctx.update(q => { q.status = failed || missing ? 'error' : 'ready'; q.progress = ''; q.lastError = missing ? `فيه ${missing} شرائح ما اكتملتش` : failed ? 'فيه تعديل ما اكتملش' : ''; });
+  if (missing) ctx.say(`اتصمم ${ok} من ${p.slides!.length} شريحة. الشرائح اللي خلصت محفوظة. ${p.dk?.hybrid ? 'اكتب «كمّل» للمحاولة عبر المزود المجاني.' : 'اكتب «كمّل» عشان تعيد محاولة الشرائح الناقصة.'}`, 'error', ['resume']);
+  else if (failed) ctx.say('النسخة السابقة من الشرائح محفوظة. جرّب التعديل تاني.', 'error');
   else ctx.say(`العرض جاهز ✅ **${ok} شريحة**${p.dk!.notes ? ' مع ملاحظات المتحدث' : ''}.\n\n- **🎨 التنسيق**: غيّر الألوان والخط وحجم العناوين والغلاف فورًا ومجانًا.\n- دوس على أي شريحة وبعدين **✏️ تعديل النص** عشان تعدّل الكلام بإيدك.\n- أو اكتب طلبك هنا: "الشريحة 4 زحمة"، "ضيف شريحة عن الأعراض بعد 5".`, 'success', ['pptx', 'deck_pdf']);
 }
 
 export async function resumeDeck(ctx: Ctx) {
   const p = ctx.get();
-  if (!p.slides?.length) return runDeck(ctx); // stopped before the plan existed
-  const missing = p.slides!.map((s, i) => (s.status === 'done' ? -1 : i)).filter(i => i >= 0);
+  if (!p.slides?.length) return runDeck(ctx, !!p.dk?.hybrid); // stopped before the plan existed
+  const recover = p.slides.flatMap((slide, i) => !slide.html && slide.data && !slide.custom ? [i] : []);
+  if (recover.length) {
+    await redraw(ctx, recover);
+    ctx.signal.throwIfAborted();
+    ctx.update(q => recover.forEach(i => { if (q.slides![i].html) q.slides![i].status = 'done'; }));
+  }
+  const missing = ctx.get().slides!.flatMap((slide, i) => slide.status === 'done' && slide.html ? [] : [i]);
   ctx.update(q => { q.status = 'working'; });
-  const errors = await produce(ctx, missing, 'بكمّل الشرايح…');
+  const errors = await produce(ctx, missing, 'بكمّل الشرايح…', !!p.dk?.hybrid);
   finishDeck(ctx, errors.length);
 }
 
@@ -300,7 +402,7 @@ function placeImage(ctx: Ctx, idx: number[], image: string) {
     const s = q.slides![i];
     if (!s?.data || s.custom) return;
     const keep = ['image_points', 'image_full', 'cover'].includes(s.data.layout);
-    s.data = { ...s.data, userImage: image, layout: keep ? s.data.layout : s.data.items.length >= 2 ? 'image_points' : 'image_full' };
+    s.data = { ...s.data, userImage: image, hideImage: false, layout: keep ? s.data.layout : s.data.items.length >= 2 ? 'image_points' : 'image_full' };
     s.plan.layout = s.data.layout;
   }));
   void redraw(ctx, idx);
@@ -349,16 +451,18 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
   if (/^(كمل|كمّل|continue|resume|كمله|كملها)\s*$/i.test(message.trim())) return deck ? resumeDeck(ctx) : resumeResearch(ctx);
   if (/^(تراجع|ارجع|رجّع|رجع|رجعها|undo)(\s|$|[.!،])/i.test(message.trim())) return undo(ctx);
 
-  const items = deck ? p.slides!.map(s => s.plan.title) : p.outline!.map(o => o.heading);
+  const items = deck ? (p.slides || []).map(s => s.plan.title) : (p.outline || []).map(o => o.heading);
+  if (!items.length) return ctx.say('الخطة لسه مكملتش. اكتب «كمّل» عشان تبدأ من المرحلة دي.');
   ctx.progress('بفهم طلبك…');
   const history = p.messages.filter(m => m.tone !== 'progress').slice(-10).map(m => ({ role: m.role, content: m.content.slice(0, 1400) }));
   const total = deck ? p.slides!.length : p.outline!.length;
   const finished = deck ? p.slides!.filter(s => s.status === 'done').length : p.sections!.filter(Boolean).length;
   const state = { status: p.status, progress: p.progress.slice(0, 200), lastError: (p.lastError || '').slice(0, 400), done: finished, total };
+  const edit = { editRequest: message, editMaterials: attachments.map(({ name, text }) => ({ name, text })) };
   const image = attachments.find(a => a.image)?.image;
   const plan = await post('edit/understand', {
     message, kind: p.kind, items, history, selected: selected === null ? null : selected + 1, state,
-    files: filesFor(p), attachments: attachments.map(a => ({ name: a.name, text: a.text.slice(0, 8000) })), ...(image ? { image } : {}),
+    files: filesFor(p), attachments: attachments.map(a => ({ name: a.name, text: a.text })), ...(image ? { image } : {}),
   }, ctx.signal);
   if (plan.action === 'answer') { ctx.progress(''); return ctx.say(plan.reply); }
   if (plan.action === 'send_files') { ctx.progress(''); return ctx.say(plan.reply || 'الملفات جاهزة، دوس على الزرار اللي تحت:', 'success', plan.files?.length ? plan.files : filesFor(p)); }
@@ -370,10 +474,14 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
     return ctx.say(`${plan.reply || 'اختار الصورة اللي تعجبك:'}\nدوس على الزرار، هتلاقي صور مرخّصة للموضوع، أو ارفع صورة من موبايلك.`, 'success', ['pick_image:' + t]);
   }
   if (plan.action !== 'restyle') ctx.say(plan.reply);
-  const targets: number[] = plan.targets.filter((n: number) => n >= 1).map((n: number) => n - 1);
+  const targets: number[] = plan.targets.filter((n: number) => n >= 1 && n <= items.length).map((n: number) => n - 1);
 
   if (plan.action === 'remove') {
     if (!targets.length) return ctx.say('مش واضح أشيل أنهي واحد. قولّي الرقم.');
+    if (!deck && targets.some(i => p.ro?.requiredHeadings?.includes(items[i]))) {
+      ctx.progress('');
+      return ctx.say('القسم ده من العناوين المطلوبة في تعليمات الدكتور. عدّل محتواه من غير حذف العنوان.', 'error');
+    }
     snapshot(ctx, 'حذف ' + targets.map(t => t + 1).join('، '));
     ctx.update(q => {
       const keep = (_: unknown, i: number) => !targets.includes(i);
@@ -398,7 +506,7 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
       const words = Math.round((ctx.get().outline!.reduce((n, o) => n + o.words, 0) / ctx.get().outline!.length));
       ctx.update(q => { q.outline!.splice(after, 0, { heading: plan.instruction.slice(0, 80), focus: plan.instruction, words }); q.sections!.splice(after, 0, null); });
       ctx.progress('بكتب الجزء الجديد…');
-      await writeSection(ctx, after, distribute(ctx.get().sources, 1, 8)[0]);
+      await writeSection(ctx, after, distribute(ctx.get().sources, 1, 8)[0], plan.instruction, edit);
     }
     ctx.progress('');
     return ctx.say(`اتضاف ✅ في مكان رقم ${after + 1}.`, 'success');
@@ -443,6 +551,10 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
 
   // revise
   const all = items.map((_, i) => i);
+  if (!deck && plan.action === 'revise' && !targets.length && selected === null) {
+    ctx.progress('');
+    return ctx.say('حدد القسم اللي عايز تعدّله عشان أطبّق طلبك عليه.', 'error');
+  }
   const list = plan.action === 'restyle' || !targets.length ? (selected !== null && plan.action !== 'restyle' ? [selected] : all) : targets;
   if (!deck && plan.action === 'restyle') {
     ctx.progress('بظبط التنسيق…');
@@ -488,7 +600,7 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
   ctx.progress(`بعدّل… 0/${list.length}`);
   const errors = deck
     ? await pool([...chunks(list.filter(i => !ctx.get().slides![i].custom), 4).map(b => () => fillBatch(ctx, b, plan.instruction)), ...list.filter(i => ctx.get().slides![i].custom).map(i => () => designBatch(ctx, [i], plan.instruction))], 4, async job => { await job(); ctx.progress(`بعدّل… ${(done = Math.min(list.length, done + 1))}/${list.length}`); })
-    : await pool(list, 4, async i => { await writeSection(ctx, i, distribute(ctx.get().sources, ctx.get().outline!.length)[i], plan.instruction); ctx.progress(`بعدّل… ${++done}/${list.length}`); });
+    : await pool(list, 4, async i => { await writeSection(ctx, i, distribute(ctx.get().sources, ctx.get().outline!.length)[i], plan.instruction, edit); ctx.progress(`بعدّل… ${++done}/${list.length}`); });
   if (deck && image && !errors.length) placeImage(ctx, [list[0]], image);
   ctx.progress('');
   if (errors.length) ctx.say(`اتعدّل ${list.length - errors.length} من ${list.length}. الباقي وقف: ${(errors[0] as Error).message}`, 'error');

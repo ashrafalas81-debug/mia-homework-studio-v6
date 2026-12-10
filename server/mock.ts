@@ -23,8 +23,12 @@ const lorem = (n: number) => Array.from({ length: n }, (_, i) => ['Rotator', 'cu
 
 export function mockAI(_schema: unknown, system: string, user: string): any {
   const u = JSON.parse(user);
+  if (/pre-drafting intake assistant/.test(system)) {
+    return { summary: u.messages.join(' '), question: '', topic: 'Learning Strategies', pages: 8, language: 'English', assignment: true,
+      citationStyle: 'APA', sourceMode: 'scientific', requiredHeadings: [], conclusionPoints: 3 };
+  }
   if (/Plan an academic/.test(system)) {
-    const lab = /LAB REPORT/.test(system);
+    const lab = /LAB REPORT/i.test(system);
     const heads = lab ? ['Aim', 'Introduction', 'Materials and Methods', 'Procedure', 'Results', 'Discussion', 'Conclusion'] : ['Introduction', 'Functional Anatomy', 'Pathophysiology', 'Clinical Assessment', 'Evidence-Based Management', 'Conclusion'];
     return { title: 'Rotator Cuff Tendinopathy: Mechanisms, Assessment and Evidence-Based Rehabilitation', sections: heads.map(h => ({ heading: h, focus: 'Cover ' + h, words: 300 })), queries: ['rotator cuff tendinopathy exercise', 'shoulder impingement diagnosis'] };
   }
@@ -32,9 +36,10 @@ export function mockAI(_schema: unknown, system: string, user: string): any {
     const w = u.thisSection.words as number;
     const paras = Math.max(1, Math.round(w / 130));
     const ids = (u.SOURCES || []).map((s: any) => s.id);
+    const end = Number(system.match(/End the final section with exactly (\d+)/)?.[1] || 0);
     return {
       id: 's1', heading: u.thisSection.heading,
-      paragraphs: Array.from({ length: paras }, (_, i) => ({ text: (u.instruction ? '[revised] ' : '') + lorem(Math.round(w / paras)), sourceIds: ids.length ? [ids[i % ids.length], ids[(i + 1) % ids.length]] : [] })),
+      paragraphs: Array.from({ length: paras }, (_, i) => ({ text: (u.instruction ? '[revised] ' : '') + lorem(Math.round(w / paras)) + (end && i === paras - 1 ? '\n' + Array.from({ length: end }, (_, j) => '- Takeaway ' + (j + 1)).join('\n') : ''), sourceIds: ids.length ? [ids[i % ids.length], ids[(i + 1) % ids.length]] : [] })),
       keyPoint: /Conclusion|Aim|Abstract/.test(u.thisSection.heading) ? '' : 'Progressive loading, not rest, restores tendon capacity and reduces pain.',
       tables: /Assessment/.test(u.thisSection.heading) ? [{ title: 'Diagnostic accuracy of common tests', headers: ['Test', 'Sensitivity', 'Specificity'], rows: [['Painful arc', '0.53', '0.76'], ['Drop arm', '0.27', '0.88'], ['Belly press', '0.40', '0.98']], sourceIds: ids.slice(0, 1) }] : [], diagram: /Pathophysiology/.test(u.thisSection.heading) ? { kind: 'flow', title: 'Tendinopathy continuum', nodes: ['Overload', 'Reactive', 'Disrepair', 'Degenerative'] } : null,
     };

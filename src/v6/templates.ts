@@ -28,6 +28,7 @@ export type SlideData = {
   /** A picture the student uploaded (data URL). Shown instead of a searched image. */
   userImage?: string;
   imageCredit?: string;
+  hideImage?: boolean;
   source: string;
 };
 
@@ -37,12 +38,13 @@ export type CoverInfo = { presenter: string; institution: string; date: string; 
 export const DEFAULT_STYLE: DeckStyle = { titleScale: 1, bodyScale: 1, headingFont: '', bodyFont: '', palette: '', showNumbers: true };
 
 export const PALETTES: { id: string; name: string; theme: Omit<DeckTheme, 'headingFont' | 'bodyFont'> }[] = [
+  { id: 'deep-blue', name: 'أزرق تعليمي', theme: { bg: '#141D41', surface: '#253664', text: '#FFFFFF', muted: '#DFE8FF', accent: '#77EBD5', accent2: '#FDCE87' } },
   { id: 'clinical', name: 'طبي فاتح', theme: { bg: '#F7FAFC', surface: '#FFFFFF', text: '#0F2233', muted: '#5B6B7C', accent: '#0E7C86', accent2: '#3AAFA9' } },
   { id: 'navy', name: 'كحلي', theme: { bg: '#0B1B2B', surface: '#132A40', text: '#F4F8FB', muted: '#9FB3C8', accent: '#2EC4B6', accent2: '#7B61FF' } },
   { id: 'midnight', name: 'بنفسجي', theme: { bg: '#0F0B1E', surface: '#1C1636', text: '#F5F3FF', muted: '#A9A3C7', accent: '#A78BFA', accent2: '#22D3EE' } },
   { id: 'ivory', name: 'أكاديمي', theme: { bg: '#FBF8F1', surface: '#FFFFFF', text: '#2A1B12', muted: '#76675B', accent: '#7A1F3D', accent2: '#C9A227' } },
   { id: 'forest', name: 'أخضر', theme: { bg: '#F4F8F4', surface: '#FFFFFF', text: '#13261A', muted: '#5E6E62', accent: '#1F7A4D', accent2: '#E0A526' } },
-  { id: 'bold', name: 'جريء', theme: { bg: '#111111', surface: '#1E1E1E', text: '#FAFAFA', muted: '#B3B3B3', accent: '#FF5A36', accent2: '#FFD23F' } },
+  { id: 'bold', name: 'جريء', theme: { bg: '#111111', surface: '#1E1E1E', text: '#FAFAFA', muted: '#B3B3B3', accent: '#FFD23F', accent2: '#FFED94' } },
   { id: 'rose', name: 'وردي', theme: { bg: '#FFF7F8', surface: '#FFFFFF', text: '#2B1218', muted: '#7A5A62', accent: '#D6336C', accent2: '#5B5BD6' } },
   { id: 'ocean', name: 'أزرق', theme: { bg: '#F3F8FF', surface: '#FFFFFF', text: '#0B1F3A', muted: '#5A6B85', accent: '#1D5FD0', accent2: '#0EA5A4' } },
 ];
@@ -79,22 +81,23 @@ export function icon(name: string, size = 28, color = 'var(--accent)') {
 }
 
 const BASE = `
-.t{position:absolute;inset:0;padding:60px 72px 56px;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font-family:var(--bfont)}
+.t{position:absolute;inset:0;padding:60px 72px 56px;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font-family:var(--bfont);overflow-wrap:anywhere}
+.t .g > *,.t .rail > *,.t .body > *,.t li > div{min-width:0}
 .t .hd{display:flex;flex-direction:column;gap:8px;margin-bottom:30px;flex:none}
 .t .kicker{width:56px;height:6px;border-radius:3px;background:linear-gradient(90deg,var(--accent),var(--accent2));margin-bottom:14px}
 .t h2{font-family:var(--hfont);font-weight:800;line-height:1.12;margin:0;letter-spacing:-.5px;color:var(--text)}
 .t .sub{color:var(--muted);line-height:1.35;margin:0}
-.t .body{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center}
+.t .body{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:safe center}
 .t .foot{position:absolute;bottom:22px;inset-inline:72px;display:flex;justify-content:space-between;align-items:center;font-size:14px;color:var(--muted);gap:24px}
 .t .foot .src{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:900px}
 .t .foot .num{font-weight:700;margin-inline-start:auto}
 .t .card{background:var(--surface);border-radius:22px;box-shadow:0 1px 0 color-mix(in srgb,var(--text) 6%,transparent),0 18px 40px -22px color-mix(in srgb,var(--text) 35%,transparent);border:1px solid color-mix(in srgb,var(--text) 7%,transparent)}
 .t .ib{width:58px;height:58px;border-radius:16px;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 14%,transparent);flex:none}
-.t .clamp1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.t .clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.t .clamp3{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.t .clamp4{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
-.t .clamp5{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.t .clamp1{white-space:normal}
+.t .clamp2{display:block}
+.t .clamp3{display:block}
+.t .clamp4{display:block}
+.t .clamp5{display:block}
 .t img{display:block;object-fit:cover}
 .t img[data-missing],.t .imgph{background:radial-gradient(circle at 30% 30%,color-mix(in srgb,var(--accent2) 45%,var(--surface)),color-mix(in srgb,var(--accent) 35%,var(--bg)))}
 `;
@@ -141,16 +144,16 @@ const R: Record<Layout, (d: SlideData, c: Ctx) => string> = {
 ${c.rtl ? '.cv .r img,.cv .r .imgph{border-radius:28px 220px 28px 28px!important;inset:44px 0 44px 44px}' : ''}`,
       `<svg class="ring" width="520" height="520" viewBox="0 0 520 520"><circle cx="260" cy="260" r="230" fill="none" stroke="var(--accent2)" stroke-width="2" stroke-dasharray="4 12"/><circle cx="260" cy="260" r="170" fill="none" stroke="var(--accent)" stroke-width="2" opacity=".6"/></svg>
 <div class="l">${d.label ? `<div class="tag">${esc(d.label)}</div>` : ''}<h1 class="clamp4" style="font-size:${ts}px">${esc(d.title)}</h1>${d.subtitle ? `<p class="s clamp3" style="font-size:${fit(d.subtitle, 26, 70, 20, c.bs)}px">${esc(d.subtitle)}</p>` : ''}${meta.length ? `<div class="meta">${meta.map(m => `<span>${esc(m)}</span>`).join('')}</div>` : ''}</div>
-<div class="r">${img(d.imageQuery, 456, 632, 28, '', d.userImage)}</div>${logoTag(c.cover.logo, 'brand')}`);
+${d.imageQuery || d.userImage ? `<div class="r">${img(d.imageQuery, 456, 632, 28, '', d.userImage)}</div>` : ''}${logoTag(c.cover.logo, 'brand')}`);
   },
 
   agenda(d, c) {
     const it = d.items.slice(0, 6);
     const two = it.length > 4;
     const fs = fit(longest(it.map(i => i.title)), 26, 34, 19, c.bs);
-    return wrap('ag', `.ag .g{display:grid;grid-template-columns:${two ? '1fr 1fr' : '1fr'};gap:16px 40px;max-width:${two ? 1136 : 860}px}
+    return wrap('ag', `.ag .g{display:grid;grid-template-columns:${two ? 'repeat(2,minmax(0,1fr))' : 'minmax(0,1fr)'};width:100%;gap:14px 26px;max-width:${two ? 1136 : 860}px}
 .ag .i{display:flex;align-items:center;gap:22px;padding:18px 24px}
-.ag .k{font-family:var(--hfont);font-weight:800;font-size:34px;color:var(--accent);min-width:56px}
+.ag .i > div:nth-child(2){min-width:0}.ag .k{flex:none;font-family:var(--hfont);font-weight:800;font-size:34px;color:var(--accent);min-width:56px}
 .ag .x{font-weight:700;line-height:1.25}.ag .y{color:var(--muted);font-size:${Math.round(17 * c.bs)}px;margin-top:4px}`,
       `${head(d, c)}<div class="body"><div class="g">${it.map((i, k) => `<div class="i card"><div class="k">${String(k + 1).padStart(2, '0')}</div><div><div class="x clamp2" style="font-size:${fs}px">${esc(i.title)}</div>${i.text ? `<div class="y clamp1 clamp2">${esc(i.text)}</div>` : ''}</div></div>`).join('')}</div></div>${foot(d, c)}`);
   },
@@ -158,8 +161,8 @@ ${c.rtl ? '.cv .r img,.cv .r .imgph{border-radius:28px 220px 28px 28px!important
   section(d, c) {
     return wrap('sc', `.sc{justify-content:center;background:linear-gradient(120deg,var(--accent),color-mix(in srgb,var(--accent2) 80%,var(--accent)))}
 .sc .n{font-family:var(--hfont);font-weight:800;font-size:200px;line-height:.8;color:color-mix(in srgb,#fff 28%,transparent);margin-bottom:10px}
-.sc h2{color:#fff}.sc .sub{color:color-mix(in srgb,#fff 82%,transparent)}
-.sc .foot{color:color-mix(in srgb,#fff 70%,transparent)}`,
+.sc h2{color:var(--accent-ink,#fff)}.sc .sub{color:var(--accent-ink,#fff)}
+.sc .foot{color:var(--accent-ink,#fff)}`,
       `<div class="n">${esc(d.value || String(c.n).padStart(2, '0'))}</div><h2 class="clamp2" style="font-size:${fit(d.title, 64, 30, 40, c.ts)}px">${esc(d.title)}</h2>${d.subtitle ? `<p class="sub clamp2" style="font-size:${Math.round(24 * c.bs)}px;margin-top:16px;max-width:900px">${esc(d.subtitle)}</p>` : ''}${foot(d, c)}`);
   },
 
@@ -168,11 +171,17 @@ ${c.rtl ? '.cv .r img,.cv .r .imgph{border-radius:28px 220px 28px 28px!important
     const n = Math.max(2, it.length);
     const tfs = fit(longest(it.map(i => i.title)), 25, 24, 19, c.bs);
     const bfs = fit(longest(it.map(i => i.text)), 20, n >= 4 ? 90 : 130, 15, c.bs);
-    return wrap('cd', `.cd .g{display:grid;grid-template-columns:repeat(${n},1fr);gap:22px;align-items:stretch}
+    const compact = n === 4 && c.n % 2 === 0;
+    return wrap(compact ? 'cd cd-compact' : 'cd', `.cd .g{display:grid;grid-template-columns:repeat(${n},minmax(0,1fr));gap:22px;align-items:stretch}
 .cd .c{padding:32px 28px;display:flex;flex-direction:column;gap:16px;position:relative;overflow:hidden;min-height:300px;max-height:450px}
 .cd .c:after{content:'';position:absolute;inset-inline-start:0;top:0;bottom:0;width:5px;background:linear-gradient(var(--accent),var(--accent2))}
+.cd-compact .g{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cd-compact .c{display:grid;grid-template-columns:58px minmax(0,1fr);align-content:center;column-gap:20px;row-gap:8px;min-height:130px;padding:20px 24px}
+.cd-compact .ib{grid-row:span 2;align-self:center}
+.cd-compact .c:nth-child(2n){background:color-mix(in srgb,var(--accent2) 12%,var(--surface))}
+.cd-compact .c:nth-child(2n):after{background:var(--accent2)}
 .cd .x{font-family:var(--hfont);font-weight:700;line-height:1.2}.cd .y{color:var(--muted);line-height:1.45}`,
-      `${head(d, c)}<div class="body"><div class="g">${it.map(i => `<div class="c card"><div class="ib">${icon(i.icon, 30)}</div><div class="x clamp2" style="font-size:${tfs}px">${esc(i.title)}</div><div class="y clamp${n >= 4 ? 5 : 5}" style="font-size:${bfs}px">${esc(i.text)}</div></div>`).join('')}</div></div>${foot(d, c)}`);
+      `${head(d, c)}<div class="body"><div class="g">${it.map(i => `<div class="c card"><div class="ib">${icon(i.icon, 30)}</div><div class="x clamp2" style="font-size:${tfs}px">${esc(i.title)}</div><div class="y clamp5" style="font-size:${bfs}px">${esc(i.text)}</div></div>`).join('')}</div></div>${foot(d, c)}`);
   },
 
   steps(d, c) {
@@ -180,10 +189,10 @@ ${c.rtl ? '.cv .r img,.cv .r .imgph{border-radius:28px 220px 28px 28px!important
     const n = Math.max(2, it.length);
     const tfs = fit(longest(it.map(i => i.title)), 24, 20, 18, c.bs);
     const bfs = fit(longest(it.map(i => i.text)), 19, n >= 5 ? 60 : 90, 14, c.bs);
-    return wrap('st', `.st .g{display:grid;grid-template-columns:repeat(${n},1fr);gap:18px;position:relative}
+    return wrap('st', `.st .g{display:grid;grid-template-columns:repeat(${n},minmax(0,1fr));gap:18px;position:relative}
 .st .line{position:absolute;top:38px;inset-inline:60px;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--accent),var(--accent2));opacity:.35}
 .st .s{display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px;position:relative}
-.st .dot{width:80px;height:80px;border-radius:50%;display:grid;place-items:center;font-family:var(--hfont);font-weight:800;font-size:30px;color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 0 0 8px var(--bg),0 14px 30px -10px var(--accent)}
+.st .dot{width:80px;height:80px;border-radius:50%;display:grid;place-items:center;font-family:var(--hfont);font-weight:800;font-size:30px;color:var(--accent-ink,#fff);background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 0 0 8px var(--bg),0 14px 30px -10px var(--accent)}
 .st .c{padding:22px 18px;width:100%;min-height:210px}
 .st .x{font-family:var(--hfont);font-weight:700;line-height:1.2;margin-bottom:10px}.st .y{color:var(--muted);line-height:1.45}`,
       `${head(d, c)}<div class="body"><div class="g"><div class="line"></div>${it.map((i, k) => `<div class="s"><div class="dot">${k + 1}</div><div class="c card"><div class="x clamp2" style="font-size:${tfs}px">${esc(i.title)}</div><div class="y clamp5" style="font-size:${bfs}px">${esc(i.text)}</div></div></div>`).join('')}</div></div>${foot(d, c)}`);
@@ -209,8 +218,8 @@ ${c.rtl ? '.cv .r img,.cv .r .imgph{border-radius:28px 220px 28px 28px!important
     const col = (side: { title: string; items: string[] }, k: number) => `<div class="col card ${k ? 'b' : 'a'}"><div class="ch">${esc(side.title)}</div><ul>${side.items.slice(0, 5).map(x => `<li style="font-size:${fs}px"><span class="m">${icon(k ? 'circle-check' : 'circle-check', 22, k ? 'var(--accent2)' : 'var(--accent)')}</span><span class="clamp3">${esc(x)}</span></li>`).join('')}</ul></div>`;
     return wrap('cp', `.cp .g{display:grid;grid-template-columns:1fr 84px 1fr;align-items:stretch;gap:0}
 .cp .col{padding:0;overflow:hidden;display:flex;flex-direction:column}
-.cp .ch{padding:20px 28px;font-family:var(--hfont);font-weight:800;font-size:${fit(longest([d.left.title, d.right.title]), 28, 22, 20, c.ts)}px;color:#fff;background:var(--accent)}
-.cp .b .ch{background:var(--accent2)}
+.cp .ch{padding:20px 28px;font-family:var(--hfont);font-weight:800;font-size:${fit(longest([d.left.title, d.right.title]), 28, 22, 20, c.ts)}px;color:var(--accent-ink,#fff);background:var(--accent)}
+.cp .b .ch{background:var(--accent2);color:var(--accent2-ink,#fff)}
 .cp ul{list-style:none;margin:0;padding:18px 28px 22px;display:flex;flex-direction:column;gap:14px}
 .cp li{display:flex;gap:12px;align-items:flex-start;line-height:1.4;font-weight:500}.cp .m{flex:none;margin-top:2px}
 .cp .vs{display:grid;place-items:center}.cp .vs b{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:var(--text);color:var(--bg);font-family:var(--hfont);font-weight:800;font-size:22px}`,
@@ -222,7 +231,7 @@ ${c.rtl ? '.cv .r img,.cv .r .imgph{border-radius:28px 220px 28px 28px!important
     const cols = Math.max(d.headers.length, ...rows.map(r => r.length), 1);
     const fs = fit(longest(rows.flat()), 19, 42, 14, c.bs);
     return wrap('tb', `.tb table{width:100%;border-collapse:separate;border-spacing:0;border-radius:18px;overflow:hidden;background:var(--surface);box-shadow:0 18px 40px -24px color-mix(in srgb,var(--text) 40%,transparent)}
-.tb th{background:var(--accent);color:#fff;font-family:var(--hfont);font-weight:700;text-align:start;padding:16px 20px;font-size:${Math.round(19 * c.bs)}px}
+.tb th{background:var(--accent);color:var(--accent-ink,#fff);font-family:var(--hfont);font-weight:700;text-align:start;padding:16px 20px;font-size:${Math.round(19 * c.bs)}px}
 .tb td{padding:14px 20px;border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent);line-height:1.35;vertical-align:top}
 .tb tr:nth-child(even) td{background:color-mix(in srgb,var(--accent) 5%,var(--surface))}
 .tb td:first-child{font-weight:700}`,
@@ -276,10 +285,11 @@ ${c.rtl ? '.cv .r img,.cv .r .imgph{border-radius:28px 220px 28px 28px!important
     return wrap('ip', `.ip{flex-direction:row;padding:0}
 .ip .ph{width:520px;flex:none;position:relative}
 .ip .ph img,.ip .ph .imgph{width:520px!important;height:720px!important;border-radius:0!important}
-.ip .ph:after{content:'';position:absolute;inset:0;background:linear-gradient(${c.rtl ? 270 : 90}deg,transparent 60%,var(--bg))}
-.ip .m{flex:1;padding:60px 64px 60px 40px;display:flex;flex-direction:column}
-.ip ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:14px}
-.ip li{display:flex;gap:16px;align-items:flex-start;padding:18px 20px}
+.ip .ph:after{pointer-events:none;content:'';position:absolute;inset:0;background:linear-gradient(${c.rtl ? 270 : 90}deg,transparent 95%,var(--bg))}
+.ip .m{min-width:0;flex:1;padding:40px 54px 44px 34px;display:flex;flex-direction:column}
+.ip .hd{margin-bottom:16px}
+.ip ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px}
+.ip li{display:flex;gap:16px;align-items:flex-start;padding:9px 14px}
 .ip .x{font-family:var(--hfont);font-weight:700;margin-bottom:4px}.ip .y{color:var(--muted);line-height:1.4}
 .ip .foot{inset-inline-start:560px}`,
       `<div class="ph">${img(d.imageQuery, 520, 720, 0, '', d.userImage)}</div><div class="m">${head(d, c)}<div class="body"><ul>${it.map(i => `<li class="card"><div class="ib" style="width:46px;height:46px;border-radius:13px">${icon(i.icon, 23)}</div><div><div class="x clamp1" style="font-size:${tfs}px">${esc(i.title)}</div><div class="y clamp2" style="font-size:${bfs}px">${esc(i.text)}</div></div></li>`).join('')}</ul></div></div>${foot(d, c)}`);
@@ -336,7 +346,7 @@ ${c.rtl ? '.cv .r img,.cv .r .imgph{border-radius:28px 220px 28px 28px!important
     const it = d.items.slice(0, 6);
     const two = it.length > 3;
     const fs = fit(longest(it.map(i => i.title + ' ' + i.text)), 22, 70, 16, c.bs);
-    return wrap('ck', `.ck .g{display:grid;grid-template-columns:${two ? '1fr 1fr' : '1fr'};gap:16px 26px;max-width:${two ? 1136 : 900}px}
+    return wrap('ck', `.ck .g{display:grid;grid-template-columns:${two ? 'repeat(2,minmax(0,1fr))' : 'minmax(0,1fr)'};gap:16px 26px;max-width:${two ? 1136 : 900}px}
 .ck .i{display:flex;gap:18px;align-items:flex-start;padding:22px 24px}
 .ck .ok{width:40px;height:40px;border-radius:50%;flex:none;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),var(--accent2))}
 .ck .x{font-family:var(--hfont);font-weight:700;line-height:1.3}.ck .y{color:var(--muted);line-height:1.45;margin-top:4px}`,

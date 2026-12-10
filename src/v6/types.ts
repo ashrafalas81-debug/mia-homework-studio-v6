@@ -16,6 +16,9 @@ export type ResearchOptions = {
   extras: string[];
   instructions: string;
   labData?: string;
+  assignment?: boolean;
+  requiredHeadings?: string[];
+  conclusionPoints?: number;
 };
 
 export type DeckOptions = {
@@ -29,11 +32,13 @@ export type DeckOptions = {
   audience: string;
   withSources: boolean;
   premium: boolean;
+  hybrid?: boolean;
+  images?: { title: string; src: string; credit?: string }[];
 };
 
 export type DeckTheme = { bg: string; surface: string; text: string; muted: string; accent: string; accent2: string; headingFont: string; bodyFont: string };
-export type SlidePlan = { title: string; layout: string; keyMessage: string; content: string; custom: boolean };
-export type SlideState = { plan: SlidePlan; data?: SlideData; custom?: boolean; html: string; notes: string; status: 'waiting' | 'working' | 'done' | 'error'; error?: string };
+export type SlidePlan = { title: string; layout: string; keyMessage: string; content: string; custom: boolean; lockedTitle?: boolean; imageIndex?: number };
+export type SlideState = { visualReview?: 'verified' | 'student' | 'needs-image' | 'not-required'; plan: SlidePlan; data?: SlideData; custom?: boolean; html: string; notes: string; status: 'waiting' | 'working' | 'done' | 'error'; error?: string };
 
 export type Cover = { student: string; university: string; faculty: string; course: string; professor: string; date: string };
 
@@ -58,6 +63,7 @@ export type V6Project = {
   outline?: { heading: string; focus: string; words: number }[];
   sections?: (AcademicSection | null)[];
   queries?: string[];
+  citationReview?: Record<string, number>;
   // deck
   dk?: DeckOptions;
   theme?: DeckTheme;

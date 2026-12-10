@@ -135,3 +135,26 @@ it('continues text editing on the free provider when the global paid budget is f
   db.close();
 });
 
+
+it('bounds a hybrid planner to one paid model and never buys an expanded output', async () => {
+  const { db, binding } = ledger();
+  const f = vi.fn().mockResolvedValueOnce(metadata()).mockResolvedValueOnce(new Response(JSON.stringify({
+    choices: [{ finish_reason: 'length', message: { content: '{' } }],
+  })));
+  await expect(route(env(binding), schema, 'Plan', 'Titles', 200000, true, 'owner', undefined, f, true, undefined,
+    { role: 'designer', onlyModel: 'z-ai/glm-5.3-flash', cap: .001 })).rejects.toMatchObject({ code: 'BUDGET_EXHAUSTED' });
+  expect(f).toHaveBeenCalledTimes(2);
+  const body = JSON.parse(f.mock.calls[1][1].body);
+  expect(body.model).toBe('z-ai/glm-5.3-flash');
+  expect(body.max_tokens).toBeLessThan(5000);
+  db.close();
+});
+
+it('resuming on the free provider never falls back to the paid key', async () => {
+  const { db, binding } = ledger();
+  const f = vi.fn().mockResolvedValueOnce(answer());
+  await route(env(binding), schema, '', '', 300, true, 'owner', undefined, f, true, undefined, { freeOnly: true });
+  expect(f).toHaveBeenCalledTimes(1);
+  expect(f.mock.calls[0][0]).toContain('api.groq.com');
+  db.close();
+});

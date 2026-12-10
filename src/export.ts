@@ -18,7 +18,7 @@ export function plain(p: Project) {
       ),
       ...(s.diagram?.nodes?.length ? [`Figure: ${s.diagram.title} — ${s.diagram.nodes.join(' → ')}`] : []),
       ...s.tables.flatMap((t) => [
-        t.title,
+        cited(t.title, t.sourceIds, sources, p.settings.citationStyle),
         t.headers.join(' | '),
         ...t.rows.map((r) => r.join(' | ')),
       ]),
@@ -28,7 +28,7 @@ export function plain(p: Project) {
   ].join('\n\n');
 }
 
-export async function word(p: Project) {
+export async function word(p: Project, academic?: { accent: string; label: string; line?: number; margin?: number }) {
   if (!p.doc) throw new Error('No document.');
   const {
     Document,
@@ -50,26 +50,28 @@ export async function word(p: Project) {
   const source = used(p),
     rtl = /arab/i.test(p.doc.language),
     children: any[] = [];
-  const paragraph = (text: string, heading?: any) =>
+  const accent = academic?.accent || projectTheme(p).accent;
+  const names: Record<string, string> = rtl ? { student: 'إعداد', department: 'القسم', course: 'المادة', professor: 'إشراف', year: 'السنة', date: 'التاريخ' } : { student: 'Prepared by', department: 'Department', course: 'Course', professor: 'Instructor', year: 'Year', date: 'Date' };
+  const paragraph = (text: string, heading?: any, center = false) =>
     new Paragraph({
-      children: [new TextRun({ text, font: 'Arial', rightToLeft: rtl })],
+      children: [new TextRun({ text, font: 'Arial', rightToLeft: rtl, ...(academic && heading ? { bold: true, color: accent, size: heading === HeadingLevel.TITLE ? 48 : heading === HeadingLevel.HEADING_1 ? 34 : 26 } : {}) })],
       heading,
       bidirectional: rtl,
-      spacing: { after: 160, line: 320 },
+      alignment: center ? AlignmentType.CENTER : undefined,
+      spacing: { after: 180, line: academic?.line || 320 },
       keepNext: !!heading,
     });
   if (p.cover.enabled) {
-    children.push(
-      paragraph(p.cover.university, HeadingLevel.HEADING_1),
-      paragraph(p.cover.faculty),
-      paragraph(p.doc.title, HeadingLevel.TITLE)
-    );
+    if (p.cover.university) children.push(paragraph(p.cover.university, HeadingLevel.HEADING_1, !!academic));
+    if (p.cover.faculty) children.push(paragraph(p.cover.faculty, undefined, !!academic));
+    if (academic) children.push(paragraph(academic.label, HeadingLevel.HEADING_2, true));
+    children.push(paragraph(p.doc.title, HeadingLevel.TITLE, !!academic));
     for (const [k, v] of Object.entries(p.cover))
       if (v && k !== 'enabled' && k !== 'university' && k !== 'faculty')
-        children.push(paragraph(k + ': ' + v));
+        children.push(paragraph((academic ? names[k] || k : k) + ': ' + v, undefined, !!academic));
     children.push(new Paragraph({ children: [new PageBreak()] }));
   }
-  children.push(paragraph(p.doc.title, HeadingLevel.TITLE));
+  if (!academic || !p.cover.enabled) children.push(paragraph(p.doc.title, HeadingLevel.TITLE));
   for (const s of p.doc.sections) {
     children.push(paragraph(s.heading, HeadingLevel.HEADING_1));
     s.paragraphs.forEach((x) =>
@@ -78,7 +80,7 @@ export async function word(p: Project) {
         .forEach((t) => children.push(paragraph(t)))
     );
     for (const t of s.tables) {
-      children.push(paragraph(t.title, HeadingLevel.HEADING_2));
+      children.push(paragraph(cited(t.title, t.sourceIds, source, p.settings.citationStyle), HeadingLevel.HEADING_2));
       children.push(
         new Table({
           width: { size: 100, type: WidthType.PERCENTAGE },
@@ -89,8 +91,8 @@ export async function word(p: Project) {
                 children: row.map(
                   (text) =>
                     new TableCell({
-                      children: [paragraph(text)],
-                      shading: i === 0 ? { fill: 'E5F3F2' } : undefined,
+                      children: [i === 0 && academic ? new Paragraph({ bidirectional: rtl, children: [new TextRun({ text, rightToLeft: rtl, bold: true, color: 'FFFFFF' })] }) : paragraph(text)],
+                      shading: i === 0 ? { fill: academic ? accent : 'E5F3F2' } : academic && i % 2 === 0 ? { fill: 'F3F6F9' } : undefined,
                     })
                 ),
               })
@@ -130,17 +132,18 @@ export async function word(p: Project) {
       if (!m) continue;
       const bin = atob(m[2]); const bytes = new Uint8Array(bin.length);
       for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
-      const wpx = Math.min(520, im.width), hpx = Math.round(wpx * im.height / Math.max(1, im.width));
-      children.push(new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ type: m[1] === 'png' ? 'png' : 'jpg', data: bytes, transformation: { width: wpx, height: Math.min(hpx, 640) } } as any)] }));
+      const scale = Math.min(1, 520 / Math.max(1, im.width), 640 / Math.max(1, im.height));
+      const wpx = Math.max(1, Math.round(im.width * scale)), hpx = Math.max(1, Math.round(im.height * scale));
+      children.push(new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ type: m[1] === 'png' ? 'png' : 'jpg', data: bytes, transformation: { width: wpx, height: hpx } } as any)] }));
       children.push(new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: (rtl ? 'شكل: ' : 'Figure: ') + im.caption, italics: true, size: 18, color: '6C757D' })] }));
     }
   }
   if (p.doc.limitations.length) {
-    children.push(paragraph('Limitations / Review notes', HeadingLevel.HEADING_1));
+    children.push(paragraph(rtl ? 'ملاحظات المراجعة' : 'Limitations / Review notes', HeadingLevel.HEADING_1));
     p.doc.limitations.forEach((s) => children.push(paragraph(s)));
   }
   if (source.length) {
-    children.push(paragraph('References', HeadingLevel.HEADING_1));
+    children.push(paragraph(rtl ? 'المراجع' : 'References', HeadingLevel.HEADING_1));
     source.forEach((s, i) =>
       children.push(
         paragraph(
@@ -160,7 +163,7 @@ export async function word(p: Project) {
       sections: [
         {
           properties: {
-            page: { margin: { top: 1134, bottom: 1134, left: 1134, right: 1134 } },
+            page: { margin: { top: academic?.margin || 1134, bottom: academic?.margin || 1134, left: academic?.margin || 1134, right: academic?.margin || 1134 } },
           },
           footers: {
             default: new Footer({

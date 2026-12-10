@@ -125,7 +125,7 @@ export async function api(path: string, body: any, signal?: AbortSignal) {
       BUDGET_EXHAUSTED:'المهمة دي أكبر من حد الصرف للعملية الواحدة. صغّر الطلب أو ارفع PAID_MAX_OPERATION_USD.',
       PAID_DISABLED:'المفتاح المدفوع مش مفعّل على السيرفر. فعّل OPENROUTER_ENABLED و PAID_LEDGER_OPTIONAL.',
     };
-    throw new Error(arabic && messages[j.error] ? messages[j.error] : j.message || 'Request failed.');
+    throw Object.assign(new Error(arabic && messages[j.error] ? messages[j.error] : j.message || 'Request failed.'), { status: r.status, code: j.error });
   }
   return j;
 }

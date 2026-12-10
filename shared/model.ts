@@ -492,12 +492,16 @@ export function normalizeDeck(deck: Presentation): Presentation {
   };
 }
 
+export function sectionSourceIds(section: AcademicSection) {
+  return [
+    ...section.paragraphs.flatMap(paragraph => paragraph.sourceIds),
+    ...section.tables.flatMap(table => table.sourceIds),
+  ];
+}
+
 export function used(p: Project) {
   const ids = [
-    ...(p.doc?.sections.flatMap((s) => [
-      ...s.paragraphs.flatMap((x) => x.sourceIds),
-      ...s.tables.flatMap((t) => t.sourceIds),
-    ]) || []),
+    ...(p.doc?.sections.flatMap(sectionSourceIds) || []),
     ...(p.deck?.slides.flatMap((s) => s.sourceIds) || []),
     ...(p.deck?.questions.flatMap((q) => q.sourceIds) || []),
   ];

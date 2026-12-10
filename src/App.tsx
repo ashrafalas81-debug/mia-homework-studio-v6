@@ -1,17 +1,33 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { HOMEWORK_LIMITS } from '../shared/v6Limits';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import type { AcademicSection } from '../shared/model';
 import { cited } from '../shared/model';
 import { download, filename } from './files';
+import { api } from './store';
 import { deleteProject, listProjects, saveProject } from './v6/db';
 import { researchPdf, researchWord } from './v6/docExport';
 import { applyStyle, handleMessage, redraw, referenceList, runDeck, runResearch, themeOf, wordsIn, type Ctx } from './v6/engine';
-import { DEFAULT_STYLE, FONT_PAIRS, PALETTES, type SlideData } from './v6/templates';
+import { DEFAULT_STYLE, FONT_PAIRS, PALETTES, blankSlide, type SlideData } from './v6/templates';
+import { projectReferences, researchReview } from './v6/researchReview';
 import { readFile, type ReadResult } from './v6/readFile';
 import { exportFile, FILE_LABELS } from './v6/exportFile';
 import { ImagePicker, type PickedImage } from './v6/ImagePicker';
+import { curatedVisuals, planetNames, planetPortrait } from './v6/curatedVisuals';
+import { AssignmentReview } from './v6/AssignmentReview';
+import { visualPlan } from './v6/visualPlan';
 import { DEFAULT_DOC_STYLE, DEFAULT_FORMAT, DOC_THEMES, parts, sectionLabel, type DocFormat, type DocStyle, type DocTheme } from './v6/docDesign';
 import { exportDeckPdf, exportPptx, slideDocument, W, H } from './v6/slides';
 import type { DeckOptions, Kind, Msg, ResearchOptions, V6Project } from './v6/types';
+
+import { readView, viewPath, type View } from './routes';
+
+const ConvertPage = lazy(() => import('./convert/ConvertPage'));
+
+function follow(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  action();
+}
 
 const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
@@ -22,6 +38,7 @@ function useProjects() {
   const ref = useRef(new Map<string, V6Project>());
   const [, setTick] = useState(0);
   const [saveError, setSaveError] = useState('');
+  const [loaded, setLoaded] = useState(false);
   const dirty = useRef(new Set<string>());
   const timer = useRef(0);
   const rerender = useCallback(() => setTick(t => t + 1), []);
@@ -36,7 +53,7 @@ function useProjects() {
         if (!ref.current.has(p.id)) ref.current.set(p.id, p);
       });
       rerender();
-    }).catch(() => setSaveError('المتصفح ده مش سامح بحفظ الملفات (ممكن تكون في وضع التصفح الخفي).'));
+    }).catch(() => setSaveError('المتصفح ده مش سامح بحفظ الملفات (ممكن تكون في وضع التصفح الخفي).')).finally(() => setLoaded(true));
   }, [rerender]);
   /** Writes every changed project now. */
   const flush = useCallback(() => {
@@ -74,16 +91,32 @@ function useProjects() {
   }, [persist, flush, rerender]);
   const add = useCallback((p: V6Project) => { ref.current.set(p.id, p); dirty.current.add(p.id); flush(); rerender(); }, [flush, rerender]);
   const remove = useCallback((id: string) => { ref.current.delete(id); dirty.current.delete(id); deleteProject(id).catch(() => {}); rerender(); }, [rerender]);
-  return { map: ref.current, update, add, remove, saveError };
+  return { map: ref.current, update, add, remove, saveError, loaded };
 }
 
 /* ═════════════════════════ App ═════════════════════════ */
 
-type View = { name: 'home' } | { name: 'form'; kind: Kind } | { name: 'project'; id: string };
-
 export default function App() {
   const store = useProjects();
-  const [view, setView] = useState<View>({ name: 'home' });
+  const [deckOrigin, setDeckOrigin] = useState<string>();
+  const [view, setLocation] = useState(() => readView(window.location.pathname));
+  const go = useCallback((path: string) => {
+    if (location.pathname !== path) history.pushState(null, '', path);
+    setLocation(readView(path));
+    window.scrollTo(0, 0);
+  }, []);
+  const setView = useCallback((next: View) => go(viewPath(next)), [go]);
+  useEffect(() => {
+    const pop = () => setLocation(readView(location.pathname));
+    window.addEventListener('popstate', pop);
+    return () => window.removeEventListener('popstate', pop);
+  }, []);
+  useEffect(() => {
+    const name = view.name === 'form' ? PATHS.find(path => path.kind === view.kind)?.title
+      : view.name === 'generate' ? 'إنشاء PDF أو Word'
+      : view.name === 'convert' ? 'تحويل الملفات' : undefined;
+    document.title = name ? `${name} | Homework Studio` : 'My Homework Studio';
+  }, [view]);
   const jobs = useRef(new Map<string, AbortController>());
 
   const ctxFor = useCallback((id: string, signal: AbortSignal): Ctx => ({
@@ -95,7 +128,7 @@ export default function App() {
   }), [store]);
 
   const run = useCallback(async (id: string, job: (ctx: Ctx) => Promise<void>) => {
-    jobs.current.get(id)?.abort();
+    if (jobs.current.has(id)) return;
     const ac = new AbortController();
     jobs.current.set(id, ac);
     const ctx = ctxFor(id, ac.signal);
@@ -106,7 +139,7 @@ export default function App() {
       else ctx.say((e as Error).message || 'حصلت مشكلة. جرّب تاني.', 'error');
       store.update(id, p => { p.status = 'error'; p.progress = ''; p.lastError = (e as Error).message; });
     } finally {
-      if (jobs.current.get(id) === ac) jobs.current.delete(id);
+      jobs.current.delete(id);
       store.update(id, p => { if (p.status === 'working') p.status = 'ready'; p.progress = ''; });
     }
   }, [ctxFor, store]);
@@ -121,10 +154,17 @@ export default function App() {
 
   return (
     <div className="app" dir="rtl">
-      {view.name === 'home' && <Home projects={[...store.map.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))} open={id => setView({ name: 'project', id })} pick={kind => setView({ name: 'form', kind })} remove={store.remove} saveError={store.saveError} restore={list => list.forEach(p => { if (!store.map.has(p.id)) store.add(p); })} />}
+      {view.name === 'home' && <Home projects={[...store.map.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))} open={id => setView({ name: 'project', id })} pick={kind => { setDeckOrigin(undefined); setView({ name: 'form', kind }); }} convert={() => go('/convert')} remove={store.remove} saveError={store.saveError} restore={list => list.forEach(p => { if (!store.map.has(p.id)) store.add(p); })} />}
+      {(view.name === 'convert' || view.name === 'generate') && <Suspense fallback={<main className="convert-page" role="status">بفتح أداة التحويل…</main>}><ConvertPage tool={view.name === 'convert' ? view.tool : undefined} generate={view.name === 'generate'} go={go} /></Suspense>}
+      {(view.name === 'missing' || (view.name === 'project' && !project)) && <main className="convert-page">
+        {view.name === 'project' && !store.loaded ? <p role="status">بفتح المشروع…</p> : <>
+          <h1>{view.name === 'project' ? 'المشروع مش موجود على الجهاز ده' : 'الصفحة مش موجودة'}</h1>
+          <a href="/" onClick={event => follow(event, () => go('/'))}>ارجع للرئيسية</a>
+        </>}
+      </main>}
       {view.name === 'form' && (view.kind === 'deck'
-        ? <DeckForm back={() => setView({ name: 'home' })} research={[...store.map.values()].filter(p => p.kind !== 'deck' && p.sections?.some(Boolean))} start={start} />
-        : <ResearchForm kind={view.kind} back={() => setView({ name: 'home' })} start={start} />)}
+        ? <DeckForm originId={deckOrigin} back={() => setView({ name: 'home' })} research={[...store.map.values()].filter(p => p.kind !== 'deck' && p.sections?.some(Boolean))} start={start} />
+        : <>{view.kind === 'research' && <AssignmentReview />}<ResearchForm key={view.kind} kind={view.kind} back={() => setView({ name: 'home' })} start={start} /></>)}
       {project && <Workspace key={project.id} p={project} back={() => setView({ name: 'home' })}
         busy={project.status === 'working'}
         stop={() => jobs.current.get(project.id)?.abort()}
@@ -133,7 +173,7 @@ export default function App() {
           run(project.id, ctx => handleMessage(ctx, text, selected, attachments));
         }}
         act={job => run(project.id, job)}
-        toDeck={() => setView({ name: 'form', kind: 'deck' })} />}
+        toDeck={() => { setDeckOrigin(project.id); setView({ name: 'form', kind: 'deck' }); }} />}
     </div>
   );
 }
@@ -141,7 +181,7 @@ export default function App() {
 /* ═════════════════════════ Home ═════════════════════════ */
 
 const PATHS: { kind: Kind; icon: string; title: string; desc: string; tags: string[] }[] = [
-  { kind: 'research', icon: '📚', title: 'بحث علمي', desc: 'بحث كامل بمراجع حقيقية متأكد منها من PubMed، بعدد الصفحات اللي تحدده.', tags: ['مراجع موثّقة', 'APA · Vancouver · Harvard', 'PDF + Word'] },
+  { kind: 'research', icon: '📚', title: 'بحث علمي أو Assignment', desc: 'بحث كامل بمراجع حقيقية متأكد منها من PubMed، بعدد الصفحات اللي تحدده.', tags: ['مراجع موثّقة', 'APA · Vancouver · Harvard', 'PDF + Word'] },
   { kind: 'deck', icon: '🎞️', title: 'عرض PowerPoint', desc: 'عرض متصمم شريحة شريحة برسومات وأيقونات وصور طبية حقيقية.', tags: ['تصميم احترافي', 'ملاحظات المتحدث', 'PPTX + PDF'] },
   { kind: 'lab', icon: '🧪', title: 'Lab Report', desc: 'تقرير معمل بالهيكل الأكاديمي الصحيح، مبني على نتايجك أنت.', tags: ['Aim → Conclusion', 'جداول النتايج', 'PDF + Word'] },
 ];
@@ -166,7 +206,7 @@ async function readBackup(f: File): Promise<V6Project[]> {
   return ok.map((p: V6Project) => ({ ...p, status: p.status === 'working' ? 'error' : p.status, progress: '' }));
 }
 
-function Home({ projects, open, pick, remove, saveError, restore }: { projects: V6Project[]; open: (id: string) => void; pick: (k: Kind) => void; remove: (id: string) => void; saveError: string; restore: (list: V6Project[]) => void }) {
+function Home({ projects, open, pick, convert, remove, saveError, restore }: { projects: V6Project[]; open: (id: string) => void; pick: (k: Kind) => void; convert: () => void; remove: (id: string) => void; saveError: string; restore: (list: V6Project[]) => void }) {
   return (
     <main className="home">
       <header className="hero">
@@ -193,16 +233,23 @@ function Home({ projects, open, pick, remove, saveError, restore }: { projects: 
           <h2>ملفاتي <small>محفوظة على الجهاز ده</small></h2>
           {projects.map(p => (
             <div key={p.id} className="recent-item">
-              <button onClick={() => open(p.id)}>
+              <a href={viewPath({ name: 'project', id: p.id })} onClick={event => follow(event, () => open(p.id))}>
                 <span>{p.kind === 'deck' ? '🎞️' : p.kind === 'lab' ? '🧪' : '📚'}</span>
                 <span className="r-title"><bdi dir="auto">{p.title}</bdi><small>{KIND_LABEL[p.kind]} · {when(p.updatedAt)}</small></span>
                 <span className={'pill ' + p.status}>{p.status === 'ready' ? 'جاهز' : p.status === 'working' ? 'شغال' : 'محتاج يكمل'}</span>
-              </button>
+              </a>
               <button className="icon-btn" aria-label="حذف" onClick={() => { if (confirm('تمسح المشروع ده نهائيًا؟')) remove(p.id); }}>🗑</button>
             </div>
           ))}
         </section>
       )}
+      <section className="paths file-actions" aria-label="أدوات الملفات">
+        <button className="path path-deck" onClick={convert}>
+          <span className="path-icon" aria-hidden="true">🔄</span>
+          <span className="path-body"><strong>التحويل والإنشاء</strong><span>أنشئ مستند أو حوّل ملف بين PDF وWord وPowerPoint.</span></span>
+          <span className="arrow" aria-hidden="true">←</span>
+        </button>
+      </section>
       <section className="backup">
         {projects.length > 0 && <button onClick={() => backup(projects)}>💾 نزّل نسخة احتياطية من ملفاتي</button>}
         <label>📂 رجّع نسخة احتياطية<input type="file" accept="application/json,.json" hidden onChange={async e => {
@@ -233,29 +280,56 @@ function Stepper({ value, min, max, onChange, unit }: { value: number; min: numb
 }
 
 function useUpload() {
-  const [state, setState] = useState<{ name: string; text: string; busy: string }[]>([]);
+  const [state, setState] = useState<(ReadResult & { id: string; busy: string })[]>([]);
+  const controllers = useRef(new Map<string, AbortController>());
+  useEffect(() => () => controllers.current.forEach(controller => controller.abort()), []);
   const add = async (files: FileList | null) => {
-    for (const f of [...(files || [])]) {
-      setState(s => [...s, { name: f.name, text: '', busy: 'بقرا الملف…' }]);
+    if (!files?.length || controllers.current.size) return;
+    if (state.length + files.length > HOMEWORK_LIMITS.attachments) {
+      alert(`مسموح بـ${HOMEWORK_LIMITS.attachments} ملفات للمشروع. اختار الملفات المرتبطة بالمطلوب.`);
+      return;
+    }
+    const batch = Array.from(files, file => {
+      const id = uid();
+      const controller = new AbortController();
+      controllers.current.set(id, controller);
+      return { file, id, controller };
+    });
+    setState(s => [...s, ...batch.map(({ file, id }) => ({ id, name: file.name, text: '', warnings: [], busy: 'بقرا الملف…' }))]);
+    for (const { file, id, controller } of batch) {
       try {
-        const a = await readFile(f, msg => setState(s => s.map(x => x.name === f.name ? { ...x, busy: msg } : x)));
-        setState(s => s.map(x => x.name === f.name ? { ...x, text: a.text, busy: '' } : x));
+        const result = await readFile(file, busy => setState(s => s.map(x => x.id === id ? { ...x, busy } : x)), controller.signal);
+        setState(s => s.map(x => x.id === id ? { ...result, id, busy: '' } : x));
       } catch (e) {
-        setState(s => s.filter(x => x.name !== f.name));
-        alert('مقدرتش أقرا ' + f.name + ': ' + (e as Error).message);
+        if (!controller.signal.aborted) {
+          setState(s => s.filter(x => x.id !== id));
+          alert('مقدرتش أقرا ' + file.name + ': ' + (e as Error).message);
+        }
+      } finally {
+        controllers.current.delete(id);
       }
     }
   };
-  return { files: state, add, remove: (n: string) => setState(s => s.filter(x => x.name !== n)), text: state.map(x => `--- ${x.name} ---\n${x.text}`).join('\n\n'), busy: state.some(x => x.busy) };
+  const remove = (id: string) => {
+    controllers.current.get(id)?.abort();
+    setState(s => s.filter(x => x.id !== id));
+  };
+  return { files: state, add, remove, text: state.map(x => `--- ${x.name} ---\n${x.text}`).join('\n\n'), busy: state.some(x => x.busy) };
 }
 
 function Upload({ u, label }: { u: ReturnType<typeof useUpload>; label: string }) {
   return (
     <div className="upload">
-      <label className="upload-btn">📎 {label}<input type="file" multiple accept=".pdf,.docx,.pptx,.txt,.md,.jpg,.jpeg,.png,.webp" onChange={e => { u.add(e.target.files); e.target.value = ''; }} /></label>
-      {u.files.map(f => <span key={f.name} className="file-chip">{f.busy ? '⏳ ' : '📄 '}{f.name}{f.busy && <small> {f.busy}</small>}<button type="button" onClick={() => u.remove(f.name)}>×</button></span>)}
+      <label className="upload-btn">📎 {label}<input type="file" multiple disabled={u.busy} accept=".pdf,.docx,.pptx,.txt,.md,.jpg,.jpeg,.png,.webp" onChange={e => { u.add(e.target.files); e.target.value = ''; }} /></label>
+      {u.files.map(f => <span key={f.id} className="file-chip">{f.busy ? '⏳ ' : '📄 '}{f.name}{f.busy && <small> {f.busy}</small>}<button type="button" onClick={() => u.remove(f.id)}>×</button></span>)}
+      {u.files.flatMap(f => f.warnings.map((warning, i) => <p key={f.id + i} role="status">{f.name} — {warning}</p>))}
     </div>
   );
+}
+
+function confirmFileWarnings(files: ReadResult[]) {
+  const warnings = files.flatMap(file => file.warnings.map(warning => `${file.name} — ${warning}`));
+  return !warnings.length || confirm(warnings.join('\n') + '\n\nتكمل بالنص اللي اتقرا؟');
 }
 
 function FormShell({ title, icon, back, children, submit, disabled, cta }: { title: string; icon: string; back: () => void; children: React.ReactNode; submit: () => void; disabled: boolean; cta: string }) {
@@ -284,18 +358,86 @@ function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: (
     path: kind, topic: '', sourceMode: 'scientific', pages: lab ? 6 : 8, language: 'English', level: 'Undergraduate (years 3–5)',
     citationStyle: 'APA', minRefs: lab ? 5 : 10, recentYears: 10, extras: lab ? ['tables'] : ['abstract', 'tables', 'diagrams'], instructions: '', labData: '',
   });
+  const [intake, setIntake] = useState<string[]>([]);
+  const [message, setMessage] = useState('');
+  const [briefReply, setBriefReply] = useState<{ summary: string; question: string }>();
+  const [briefError, setBriefError] = useState('');
+  const [briefBusy, setBriefBusy] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   const [cover, setCover] = useState({ ...blankCover });
+  const [reviewed, setReviewed] = useState<string>();
+  const [headings, setHeadings] = useState('');
   const u = useUpload();
   const set = <K extends keyof ResearchOptions>(k: K, v: ResearchOptions[K]) => setO(x => ({ ...x, [k]: v }));
+  const extracted = u.files.map(file => file.text).filter(Boolean).join('\n\n');
+  const sourceKey = u.files.map(file => file.id + ':' + file.text).join('\n');
+  const hasReview = extracted.trim().length > 0;
+  const [review, setReview] = useState<{ key: string; text: string }>();
+  const brief = review?.key === sourceKey ? review.text : extracted;
+  const requestBrief = async () => {
+    if (!message.trim() || message.length > 4000 || intake.length >= 8 || briefBusy || u.busy) return;
+    const next = [...intake, message.trim()];
+    setBriefBusy(true); setBriefError('');
+    try {
+      const result = await api('v6/research/brief', { messages: next, document: brief });
+      setIntake(next); setMessage('');
+      setBriefReply(result);
+      setO(old => ({
+        ...old, topic: result.topic ?? old.topic, pages: result.pages ?? old.pages,
+        language: result.language ?? old.language, assignment: result.assignment ?? old.assignment,
+        citationStyle: result.citationStyle ?? old.citationStyle, sourceMode: result.sourceMode ?? old.sourceMode,
+        conclusionPoints: result.conclusionPoints ?? old.conclusionPoints,
+      }));
+      if (result.requiredHeadings.length) setHeadings(result.requiredHeadings.join('\n'));
+    } catch (error) { setBriefError((error as Error).message); }
+    finally { setBriefBusy(false); }
+  };
+
+  if (!lab && !confirmed) return (
+    <FormShell title="بحث علمي أو Assignment" icon="📚" back={back} submit={requestBrief}
+      disabled={!message.trim() || message.length > 4000 || intake.length >= 8 || briefBusy || u.busy}
+      cta={briefBusy ? 'براجع المطلوب…' : 'ابعت للشات'}>
+      <Field label="احكيلي الدكتور طالب إيه">
+        <textarea rows={4} dir="auto" maxLength={4000} value={message} onChange={event => setMessage(event.target.value)}
+          placeholder="مثال: Assignment بالإنجليزي ٨ صفحات، جدول مقارنة، وآخر الخاتمة ٣ نقاط." />
+      </Field>
+      <Upload u={u} label="ارفع تعليمات الدكتور" />
+      {briefError && <p role="alert">{briefError}</p>}
+      {briefReply && <div className="cover-box" aria-live="polite">
+        <strong>المطلوب اللي فهمته</strong>
+        <p dir="auto">{briefReply.summary}</p>
+        {briefReply.question && <p dir="auto">{briefReply.question}</p>}
+      </div>}
+      <button type="button" className="ghost" disabled={briefBusy || u.busy} onClick={() => {
+        setO(old => ({ ...old, instructions: [...intake, message.trim()].filter(Boolean).join('\n\n') }));
+        setConfirmed(true);
+      }}>{briefReply ? 'راجع الاختيارات قبل التنفيذ' : 'ادخل المطلوب يدويًا'}</button>
+    </FormShell>
+  );
+
   const submit = () => {
+    const instructions = [o.instructions, brief].filter(Boolean).join('\n\n');
+    const requiredHeadings = headings.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    if (requiredHeadings.length > 14 || requiredHeadings.some(line => line.length > 200) || new Set(requiredHeadings).size !== requiredHeadings.length) {
+      alert('اكتب لحد ١٤ عنوان مختلف، كل عنوان في سطر وبحد أقصى ٢٠٠ حرف.');
+      return;
+    }
+    if (instructions.length > HOMEWORK_LIMITS.instructions || (o.labData?.length || 0) > HOMEWORK_LIMITS.labData) {
+      alert(`اختار الأجزاء المطلوبة بس. الحد ${HOMEWORK_LIMITS.instructions.toLocaleString('en')} حرف للتعليمات والمرفقات و${HOMEWORK_LIMITS.labData.toLocaleString('en')} حرف لبيانات المعمل.`);
+      return;
+    }
+    if (!confirmFileWarnings(u.files)) return;
     const p = newProject(kind, o.topic);
-    p.ro = { ...o, instructions: [o.instructions, u.text].filter(Boolean).join('\n\n').slice(0, 30000) };
+    p.ro = { ...o, instructions, ...(requiredHeadings.length ? { requiredHeadings } : {}) };
     p.cover = cover;
     p.messages = [{ id: uid(), role: 'user', at: now(), content: `${lab ? 'Lab report' : 'بحث'}: **${o.topic}**\n${o.pages} صفحة · ${o.language === 'Arabic' ? 'عربي' : 'English'} · ${o.sourceMode === 'none' ? 'بدون مراجع' : `${o.citationStyle} · ${o.minRefs}+ مرجع`}` }];
     start(p);
   };
   return (
-    <FormShell title={lab ? 'Lab Report' : 'بحث علمي'} icon={lab ? '🧪' : '📚'} back={back} submit={submit} disabled={o.topic.trim().length < 3 || u.busy} cta={lab ? 'ابدأ التقرير ✨' : 'ابدأ البحث ✨'}>
+    <FormShell title={lab ? 'Lab Report' : 'بحث علمي أو Assignment'} icon={lab ? '🧪' : '📚'} back={back} submit={submit} disabled={o.topic.trim().length < 3 || u.busy || (hasReview && reviewed !== sourceKey)} cta={lab ? 'ابدأ التقرير ✨' : o.assignment ? 'ابدأ الـAssignment' : 'ابدأ البحث ✨'}>
+      {!lab && <Field label="نوع التسليم">
+        <Chips value={o.assignment ? 'assignment' : 'research'} onChange={v => setO(prev => ({ ...prev, assignment: v === 'assignment', extras: v === 'assignment' ? prev.extras.filter(extra => extra !== 'abstract') : prev.extras }))} options={[[ 'research', 'بحث علمي' ], [ 'assignment', 'Assignment' ]]} />
+      </Field>}
       <Field label={lab ? 'اسم التجربة / الموضوع' : 'موضوع البحث'} hint="اكتبه بالعربي أو الإنجليزي">
         <textarea rows={2} value={o.topic} onChange={e => set('topic', e.target.value)} placeholder={lab ? 'مثال: Effect of exercise on heart rate' : 'مثال: Rotator cuff tendinopathy: assessment and rehabilitation'} autoFocus />
       </Field>
@@ -306,6 +448,13 @@ function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: (
         <Upload u={u} label="ارفع ملف أو صورة" />
         <textarea rows={2} value={o.instructions} onChange={e => set('instructions', e.target.value)} placeholder="أي شروط معينة من الدكتور…" />
       </Field>
+      {hasReview && <Field label="النص المقروء من تعليمات الدكتور" hint="راجع النص وعدّل أي جزء اتقرا غلط قبل التوليد.">
+        <textarea rows={7} dir="auto" value={brief} onChange={event => { setReview({ key: sourceKey, text: event.target.value }); setReviewed(undefined); }} />
+        <label className="toggle"><input type="checkbox" checked={reviewed === sourceKey} onChange={event => setReviewed(event.target.checked ? sourceKey : undefined)} /> راجعت النص وهو المطلوب للتسليم</label>
+      </Field>}
+      {!lab && <Field label="العناوين الإلزامية (اختياري)" hint="لو الدكتور محدد ترتيب للتسليم، اكتب كل عنوان في سطر بالترتيب المطلوب.">
+        <textarea rows={3} dir="auto" value={headings} onChange={event => setHeadings(event.target.value)} />
+      </Field>}
       <Field label="نوع المصادر">
         <Chips value={o.sourceMode} onChange={v => set('sourceMode', v)} options={[['scientific', 'علمية محكّمة', 'PubMed · Europe PMC'], ['general', 'بحث عام', 'كل المجالات · OpenAlex'], ['none', 'بدون مراجع', 'من المعلومات الأساسية']]} />
       </Field>
@@ -313,6 +462,8 @@ function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: (
         <Field label="عدد الصفحات" hint="شامل الغلاف والفهرس والمراجع"><Stepper value={o.pages} min={3} max={30} onChange={v => set('pages', v)} unit="صفحة" /></Field>
         <Field label="اللغة"><Chips value={o.language} onChange={v => set('language', v)} options={[['English', 'English'], ['Arabic', 'العربية']]} /></Field>
       </div>
+      <details className="cover-box" open={lab || undefined}>
+        <summary>اختيارات إضافية</summary>
       <Field label="المستوى">
         <Chips value={o.level} onChange={v => set('level', v)} options={[['Undergraduate (years 1–2)', 'سنة أولى/تانية'], ['Undergraduate (years 3–5)', 'سنين متقدمة'], ['Internship / postgraduate', 'امتياز / دراسات عليا']]} />
       </Field>
@@ -326,6 +477,10 @@ function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: (
       <Field label="إضافات">
         <Multi value={o.extras} onChange={v => set('extras', v)} options={[...(lab ? [] : [['abstract', 'Abstract'] as [string, string]]), ['tables', 'جداول'], ['diagrams', 'رسومات توضيحية']]} />
       </Field>
+      {!lab && <Field label="عدد نقاط الخاتمة" hint="٠ لو الدكتور ما حددش عدد.">
+        <Stepper value={o.conclusionPoints || 0} min={0} max={8} onChange={v => set('conclusionPoints', v)} unit="نقطة" />
+      </Field>}
+      </details>
       <details className="cover-box">
         <summary>بيانات صفحة الغلاف (اختياري)</summary>
         <div className="grid2">
@@ -340,41 +495,85 @@ function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: (
 /* ═════════════════════════ Deck form ═════════════════════════ */
 
 const STYLES: { v: DeckOptions['style']; name: string; colors: string[] }[] = [
-  { v: 'clinical', name: 'طبي هادي', colors: ['#FFFFFF', '#0E5E6F', '#3AAFA9'] },
-  { v: 'modern', name: 'عصري', colors: ['#0B1220', '#22D3EE', '#8B5CF6'] },
-  { v: 'academic', name: 'أكاديمي', colors: ['#FBF8F1', '#7A1F3D', '#C9A227'] },
-  { v: 'bold', name: 'جريء', colors: ['#111111', '#FF5A36', '#FFD23F'] },
+  { v: 'clinical', name: 'أبيض طبي', colors: ['#FFFFFF', '#0E5E6F', '#3AAFA9'] },
+  { v: 'modern', name: 'كحلي ملوّن', colors: ['#0B1220', '#22D3EE', '#8B5CF6'] },
+  { v: 'bold', name: 'أسود وأصفر', colors: ['#111111', '#FFD23F', '#FFED94'] },
 ];
 
-function DeckForm({ back, start, research }: { back: () => void; start: (p: V6Project) => void; research: V6Project[] }) {
+function DeckForm({ back, start, research, originId }: { originId?: string; back: () => void; start: (p: V6Project) => void; research: V6Project[] }) {
   const [src, setSrc] = useState<'topic' | 'file' | 'text' | 'research'>(research.length ? 'research' : 'topic');
-  const [rid, setRid] = useState(research[0]?.id || '');
+  const [rid, setRid] = useState(research.find(r => r.id === originId)?.id || research[0]?.id || '');
   const [text, setText] = useState('');
-  const [o, setO] = useState<DeckOptions>({ topic: '', content: '', slides: 12, language: 'English', style: 'clinical', imagery: 'mixed', notes: true, audience: 'Physical therapy and medical students', withSources: true, premium: false });
-  const [who, setWho] = useState({ presenter: '', institution: '' });
+  const [o, setO] = useState<DeckOptions>({ topic: '', content: '', slides: 12, language: research.find(r => r.id === originId)?.ro?.language || 'English', style: 'modern', imagery: 'mixed', notes: true, audience: 'Physical therapy and medical students', withSources: true, premium: false, hybrid: true });
+  const origin = research.find(r => r.id === originId);
+  const [who, setWho] = useState({ presenter: origin?.cover.student || '', institution: origin?.cover.university || '' });
   const u = useUpload();
   const set = <K extends keyof DeckOptions>(k: K, v: DeckOptions[K]) => setO(x => ({ ...x, [k]: v }));
   const fromResearch = research.find(r => r.id === rid);
+  const [uploaded, setUploaded] = useState<{ title: string; src: string; credit?: string }[]>([]);
+  const [checked, setChecked] = useState<Record<string, boolean>>({});
+  const [imageError, setImageError] = useState('');
+  const [gallery, setGallery] = useState(false);
+  const [imageBusy, setImageBusy] = useState(false);
+  const query = o.topic || fromResearch?.title || text.slice(0, 240);
+  const suggested = [
+    ...curatedVisuals(query),
+    ...planetNames.filter(name => new RegExp('\\b' + name + '\\b', 'i').test(query) || /solar system|النظام الشمسي/i.test(query))
+      .flatMap(name => planetPortrait(name + ': Planet Portrait') || []),
+  ].map(({ title, full, credit }) => ({ title, src: full, credit }));
+  const loadImages = async (files: File[]) => {
+    setImageError('');
+    if (files.length + uploaded.length > 8 || files.some(f => !/^image\/(jpeg|png|webp)$/.test(f.type) || f.size > 1_500_000)) {
+      setImageError('الحد ٨ صور JPG أو PNG أو WebP، لحد ١٫٥ ميجا للصورة.');
+      return;
+    }
+    setImageBusy(true);
+    try {
+      const images = await Promise.all(files.map(async f => {
+        const src = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = reject;
+          reader.readAsDataURL(f);
+        });
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        return { title: f.name.replace(/\.[^.]+$/, '').slice(0,90) || 'صورة مرفوعة', src };
+      }));
+      setUploaded(old => [...old, ...images.filter(item => !old.some(existing => existing.src === item.src))]);
+    } catch { setImageError('في صورة مقدرناش نفتحها. جرّب ملف صورة سليم.'); }
+    finally { setImageBusy(false); }
+  };
+  const chosenImages = [...uploaded, ...suggested].filter(image => checked[image.src]);
+
   const ready = src === 'research' ? !!fromResearch : src === 'file' ? u.files.length > 0 && !u.busy : src === 'text' ? text.trim().length > 40 : o.topic.trim().length > 2;
   const submit = () => {
+    if (chosenImages.length > 8) { setImageError('اختار ٨ صور بحد أقصى.'); return; }
+    if (chosenImages.some(image => !image.title.trim())) { setImageError('اكتب وصف لكل صورة اخترتها.'); return; }
     let content = '', topic = o.topic, sources = [] as V6Project['sources'];
     if (src === 'research' && fromResearch) {
       topic = fromResearch.title;
-      content = (fromResearch.sections || []).filter(Boolean).map(s => `## ${s!.heading}\n` + s!.paragraphs.map(x => x.text + (x.sourceIds.length ? ' [' + x.sourceIds.join(', ') + ']' : '')).join('\n')).join('\n\n');
+      content = (fromResearch.sections || []).filter(Boolean).map(s => `## ${s!.heading}\n` + [...s!.paragraphs.map(x => x.text + (x.sourceIds.length ? ' [' + x.sourceIds.join(', ') + ']' : '')), ...s!.tables.map(t => [t.title, t.headers.join(' | '), ...t.rows.map(row => row.join(' | '))].join('\n'))].join('\n')).join('\n\n');
       sources = fromResearch.sources;
     } else if (src === 'file') content = u.text;
     else if (src === 'text') content = text;
+    if (content.length > HOMEWORK_LIMITS.deckContent) {
+      alert(`المحتوى أكبر من ${HOMEWORK_LIMITS.deckContent.toLocaleString('en')} حرف. اختار الجزء اللي عايز تعرضه.`);
+      return;
+    }
+    if (src === 'file' && !confirmFileWarnings(u.files)) return;
     if (!topic.trim()) topic = (content.split('\n').find(l => l.trim().length > 3) || 'Presentation').replace(/^[-#\s]+/, '').slice(0, 120);
     const p = newProject('deck', topic);
-    p.dk = { ...o, topic, content: content.slice(0, 60000), withSources: src === 'topic' && o.withSources };
+    p.dk = { ...o, topic, content, images: o.hybrid ? chosenImages : undefined, withSources: src === 'topic' && o.withSources };
     p.sources = sources;
     p.coverInfo = { presenter: who.presenter, institution: who.institution, date: new Date().toLocaleDateString(o.language === 'Arabic' ? 'ar-EG' : 'en-GB', { month: 'long', year: 'numeric' }) };
     p.style = { ...DEFAULT_STYLE };
     p.messages = [{ id: uid(), role: 'user', at: now(), content: `عرض: **${topic}**\n${o.slides} شريحة · ${STYLES.find(s => s.v === o.style)!.name} · ${o.language === 'Arabic' ? 'عربي' : 'English'}` }];
     start(p);
   };
-  return (
-    <FormShell title="عرض PowerPoint" icon="🎞️" back={back} submit={submit} disabled={!ready} cta="صمّم العرض ✨">
+  return (<>
+    <FormShell title="عرض PowerPoint" icon="🎞️" back={back} submit={submit} disabled={!ready || imageBusy} cta="صمّم العرض ✨">
       <Field label="العرض هيتعمل من إيه؟">
         <Chips value={src} onChange={setSrc} options={[...(research.length ? [['research', 'من بحث عملته'] as ['research', string]] : []), ['topic', 'موضوع جديد'], ['file', 'ارفع ملف'], ['text', 'الصق نص']]} />
       </Field>
@@ -387,7 +586,7 @@ function DeckForm({ back, start, research }: { back: () => void; start: (p: V6Pr
       {src === 'text' && <Field label="الصق المحتوى"><textarea rows={6} value={text} onChange={e => setText(e.target.value)} placeholder="الصق هنا النص اللي عاوز تعمله عرض…" /></Field>}
       {src !== 'topic' && <Field label="عنوان العرض (اختياري)"><input value={o.topic} onChange={e => set('topic', e.target.value)} placeholder="لو سبته فاضي هختاره أنا" /></Field>}
       <div className="row2">
-        <Field label="عدد الشرايح"><Stepper value={o.slides} min={5} max={25} onChange={v => set('slides', v)} unit="شريحة" /></Field>
+        <Field label="عدد الشرايح"><Stepper value={o.slides} min={5} max={HOMEWORK_LIMITS.deckSlides} onChange={v => set('slides', v)} unit="شريحة" /></Field>
         <Field label="اللغة"><Chips value={o.language} onChange={v => set('language', v)} options={[['English', 'English'], ['Arabic', 'العربية']]} /></Field>
       </div>
       <Field label="ستايل التصميم">
@@ -401,9 +600,26 @@ function DeckForm({ back, start, research }: { back: () => void; start: (p: V6Pr
         <Chips value={o.imagery} onChange={v => set('imagery', v)} options={[['mixed', 'مزيج ذكي'], ['photos', 'صور طبية حقيقية'], ['diagrams', 'Diagrams ورسومات'], ['illustrations', 'أيقونات ورسوم']]} />
       </Field>
       <Field label="الجمهور"><Chips value={o.audience} onChange={v => set('audience', v)} options={[['Physical therapy and medical students', 'طلبة'], ['Professors and examination committee', 'دكاترة / لجنة'], ['Patients and general public', 'مرضى / عامة']]} /></Field>
-      <Field label="مستوى التصميم">
-        <Chips value={o.premium ? 'p' : 's'} onChange={v => set('premium', v === 'p')} options={[['s', 'احترافي', 'قوالب MIA · سريع واقتصادي'], ['p', 'Premium ✦', 'رسومات مخصصة بـ Claude للشرايح المهمة']]} />
+      <Field label="طريقة التصميم" hint={o.hybrid ? 'حد الطلبات المدفوعة للعرض حتى ٥٠ شريحة $0.045، منها $0.0265 لمراجعة Claude.' : undefined}>
+        <Chips value={o.hybrid ? 'hybrid' : 'economy'} onChange={v => set('hybrid', v === 'hybrid')}
+          options={[['hybrid', 'هجين', 'Claude يراجع توزيع الصور والتخطيطات في طلب واحد'], ['economy', 'اقتصادي', 'قوالب جاهزة وتصميم من الكود']]} />
       </Field>
+      {o.hybrid && <Field label="صور العرض" hint="علّم على الصور اللي عايزها. اكتب وصف للصورة المرفوعة عشان تتوزع على الشريحة المناسبة.">
+        <input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={imageBusy}
+          onChange={e => { void loadImages(Array.from(e.target.files || [])); e.target.value = ''; }} />
+        <button type="button" className="ghost" onClick={() => setGallery(true)}>اختار من مكتبة الصور</button>
+        {imageError && <p role="alert">{imageError}</p>}
+        <div className="grid2">{[...uploaded, ...suggested].map(image => (
+          <div className="style-card" key={image.src}>
+            <img src={image.src} alt={image.title} style={{ width: '100%', height: 100, objectFit: 'contain' }} />
+            {image.credit ? <span>{image.title}</span> :
+              <input value={image.title} maxLength={90} aria-label="وصف الصورة"
+                onChange={e => setUploaded(old => old.map(item => item.src === image.src ? { ...item, title: e.target.value } : item))} />}
+            <label className="toggle"><input type="checkbox" checked={!!checked[image.src]}
+              onChange={e => setChecked(old => ({ ...old, [image.src]: e.target.checked }))} /> استخدم الصورة</label>
+          </div>
+        ))}</div>
+      </Field>}
       <label className="toggle"><input type="checkbox" checked={o.notes} onChange={e => set('notes', e.target.checked)} /> اكتب ملاحظات المتحدث (اللي هتقوله في كل شريحة)</label>
       <details className="cover-box">
         <summary>بيانات الغلاف (اختياري)</summary>
@@ -413,7 +629,13 @@ function DeckForm({ back, start, research }: { back: () => void; start: (p: V6Pr
         </div>
       </details>
     </FormShell>
-  );
+    {gallery && <ImagePicker title="صور العرض" query={query.slice(0, 110)} allowNone={false} reverseEnabled={false}
+      close={() => setGallery(false)} onPick={image => {
+        if (!image) return;
+        if (uploaded.length >= 8) { setImageError('الحد ٨ صور مرفوعة أو مختارة من المكتبة.'); return; }
+        setUploaded(old => old.some(item => item.src === image.data) ? old : [...old, { title: (image.title || 'صورة من المكتبة').slice(0, 90), src: image.data, credit: image.credit }]);
+      }} />}
+  </>);
 }
 
 /* ═════════════════════════ Workspace ═════════════════════════ */
@@ -453,6 +675,13 @@ function Workspace({ p, back, send, busy, stop, toDeck, act }: { p: V6Project; b
         <button className={tab === 'file' ? 'on' : ''} onClick={() => setTab('file')}>{deck ? '🎞️ الشرايح' : '📄 البحث'}</button>
         <button className={tab === 'chat' ? 'on' : ''} onClick={() => { setTab('chat'); setUnread(0); }}>💬 المحادثة{unread > 0 && <span className="badge">{unread}</span>}</button>
       </nav>
+      {p.kind === 'research' && tab === 'file' && (p.ro?.instructions || p.ro?.requiredHeadings?.length) && (
+        <details className="cover-box">
+          <summary>تعليمات الدكتور المعتمدة</summary>
+          {p.ro?.instructions && <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>{p.ro.instructions}</p>}
+          {!!p.ro?.requiredHeadings?.length && <ol>{p.ro.requiredHeadings.map(title => <li key={title} dir="auto">{title}</li>)}</ol>}
+        </details>
+      )}
       {p.status === 'error' && tab === 'file' && (
         <div className="err-banner">
           <span>⚠️ {p.lastError || 'الشغل وقف قبل ما يخلص.'}</span>
@@ -463,7 +692,12 @@ function Workspace({ p, back, send, busy, stop, toDeck, act }: { p: V6Project; b
         <div className="toolbar">
           <button onClick={() => setSheet('style')}>🎨 التنسيق</button>
           <button disabled={selected === null} onClick={() => setSheet('text')}>✏️ تعديل النص{selected !== null ? ` (${selected + 1})` : ''}</button>
-          <button disabled={selected === null} onClick={() => setSheet('image')}>🖼️ صورة{selected !== null ? ` (${selected + 1})` : ''}</button>
+          <button onClick={() => { if (selected === null) setSelected(0); setSheet('image'); }}>🖼️ راجع الصور{selected !== null ? ` (${selected + 1})` : ''}</button>
+        </div>
+      )}
+      {deck && p.status === 'ready' && tab === 'file' && !!p.slides?.some(slide => slide.visualReview === 'needs-image') && (
+        <div className="err-banner"><span>شرائح محتاجة صورة مطابقة</span>
+          {p.slides.flatMap((slide, i) => slide.visualReview === 'needs-image' ? [<button key={i} onClick={() => { setSelected(i); setSheet('image'); }}>{i + 1}</button>] : [])}
         </div>
       )}
       {!deck && p.sections?.some(Boolean) && p.status !== 'working' && tab === 'file' && (
@@ -479,7 +713,9 @@ function Workspace({ p, back, send, busy, stop, toDeck, act }: { p: V6Project; b
       {sheet === 'image' && selected !== null && (deck ? p.slides?.[selected] : p.sections?.[selected]) && (
         <ImagePicker
           title={deck ? `صورة للشريحة ${selected + 1}` : `صورة للجزء ${selected + 1}`}
-          query={deck ? (p.slides![selected].data?.imageQuery || p.slides![selected].plan.title) : (p.sections![selected]!.heading)}
+          query={deck ? visualPlan(p.slides![selected].plan).query : p.sections![selected]!.heading}
+          recommendation={deck ? visualPlan(p.slides![selected].plan).hint : undefined}
+          autoSearch={!deck || visualPlan(p.slides![selected].plan).mode === 'image'}
           close={() => setSheet('')}
           onPick={img => act(ctx => applyStyle(ctx, q => setImage(q, selected, img), img ? 'إضافة صورة' : 'شيل الصورة'))} />
       )}
@@ -504,7 +740,6 @@ function Downloads({ p, busy }: { p: V6Project; busy: boolean }) {
   const [open, setOpen] = useState(false);
   const deck = p.kind === 'deck';
   const ready = deck ? p.slides?.some(s => s.status === 'done') : p.sections?.some(Boolean);
-  const name = filename(p.title);
   const act = async (kind: string) => {
     setOpen(false);
     const map: Record<string, string> = { premium: 'premium_pdf', pdf: deck ? 'deck_pdf' : 'classic_pdf', word: 'word', pptx: 'pptx' };
@@ -514,7 +749,7 @@ function Downloads({ p, busy }: { p: V6Project; busy: boolean }) {
   if (!ready) return <span className="dl-wait">{busy ? '⏳' : ''}</span>;
   return (
     <div className="dl">
-      <button className="primary" disabled={!!work} onClick={() => setOpen(o => !o)}>{work || '⬇ تحميل'}</button>
+      <button className="primary" disabled={busy || !!work} onClick={() => setOpen(o => !o)}>{work || (p.status === 'error' ? '⬇ تحميل المسودة' : '⬇ تحميل')}</button>
       {open && <div className="dl-menu" onClick={e => e.stopPropagation()}>
         {deck ? <><button onClick={() => act('pptx')}>🎞️ PowerPoint (.pptx)</button><button onClick={() => act('pdf')}>📕 PDF</button></>
           : <><button onClick={() => act('premium')}>✨ PDF Premium<small>تصميم كامل</small></button><button onClick={() => act('pdf')}>📄 PDF كلاسيكي<small>نص قابل للنسخ</small></button><button onClick={() => act('word')}>📘 Word (.docx)<small>للتعديل في Word</small></button></>}
@@ -546,12 +781,8 @@ function Diagram({ d }: { d: NonNullable<AcademicSection['diagram']> }) {
 function DocPreview({ p, selected, select }: { p: V6Project; selected: number | null; select: (n: number | null) => void }) {
   const style = p.ro?.citationStyle || 'APA';
   // Computed every render: sections are updated in place, so a memo would go stale.
-  const used = (() => {
-    const ids = new Set((p.sections || []).filter(Boolean).flatMap(s => s!.paragraphs.flatMap(x => x.sourceIds)));
-    const order: string[] = [];
-    (p.sections || []).forEach(s => s?.paragraphs.forEach(x => x.sourceIds.forEach(id => { if (!order.includes(id)) order.push(id); })));
-    return order.filter(id => ids.has(id)).map(id => p.sources.find(s => s.id === id)!).filter(Boolean);
-  })();
+  const used = projectReferences(p);
+  const review = p.status === 'ready' ? researchReview(p, used.length) : [];
   const totalWords = (p.sections || []).reduce((n, s) => n + wordsIn(s), 0);
   if (!p.outline) return <div className="paper"><Skeleton lines={10} /></div>;
   const rtl = p.ro?.language === 'Arabic';
@@ -559,6 +790,7 @@ function DocPreview({ p, selected, select }: { p: V6Project; selected: number | 
     <article className="paper" dir={rtl ? 'rtl' : 'ltr'}>
       <div className="paper-cover"><small>{p.kind === 'lab' ? 'Laboratory Report' : 'Academic Research Paper'}</small><h1>{p.title}</h1>{p.cover.student && <p>{p.cover.student}</p>}</div>
       <div className="stats-line" dir="rtl">{totalWords.toLocaleString('en')} كلمة · {used.length} مرجع مستخدم · {p.outline.length} أجزاء</div>
+      {review.map(message => <p key={message} role="status">{message}</p>)}
       {p.outline.map((o, i) => {
         const s = p.sections?.[i];
         return (
@@ -574,7 +806,7 @@ function DocPreview({ p, selected, select }: { p: V6Project; selected: number | 
                 })}</div>;
               })}
               {s.tables.map((t, k) => (
-                <div className="tbl" key={k}><b>{t.title}</b><table><thead><tr>{t.headers.map((h, j) => <th key={j}>{h}</th>)}</tr></thead><tbody>{t.rows.map((r, j) => <tr key={j}>{r.map((c, m) => <td key={m}>{c}</td>)}</tr>)}</tbody></table></div>
+                <div className="tbl" key={k}><b>{cited(t.title, t.sourceIds, used, style)}</b><table><thead><tr>{t.headers.map((h, j) => <th key={j}>{h}</th>)}</tr></thead><tbody>{t.rows.map((r, j) => <tr key={j}>{r.map((c, m) => <td key={m}>{c}</td>)}</tr>)}</tbody></table></div>
               ))}
               {s.diagram && <Diagram d={s.diagram} />}
               {(s as any).figure?.data && <figure className="doc-fig"><img src={(s as any).figure.data} alt="" /><figcaption>{(s as any).figure.caption}{(s as any).figure.credit && <small>{(s as any).figure.credit}</small>}</figcaption></figure>}
@@ -670,10 +902,11 @@ function LogoInput({ value, onChange }: { value?: string; onChange: (v: string |
 function setImage(q: V6Project, i: number, img: PickedImage | null) {
   if (q.kind === 'deck') {
     const s = q.slides![i];
+    if (!s.data && img) s.data = { ...blankSlide('image_full'), title: s.plan.title, subtitle: s.plan.keyMessage };
     if (!s.data) return;
-    if (!img) { s.data = { ...s.data, userImage: undefined, imageCredit: undefined, imageQuery: '' }; return; }
+    if (!img) { s.data = { ...s.data, userImage: undefined, imageCredit: undefined, imageQuery: '', hideImage: true }; return; }
     const keep = ['image_points', 'image_full', 'cover'].includes(s.data.layout);
-    s.data = { ...s.data, userImage: img.data, imageCredit: img.credit, layout: keep ? s.data.layout : s.data.items.length >= 2 ? 'image_points' : 'image_full' };
+    s.data = { ...s.data, userImage: img.data, imageCredit: img.credit, hideImage: false, layout: keep ? s.data.layout : s.data.items.length >= 2 ? 'image_points' : 'image_full' };
     s.custom = false;
     s.plan.layout = s.data.layout;
   } else {
@@ -946,7 +1179,12 @@ function Composer({ busy, deck, selected, clear, submit }: { busy: boolean; deck
   const [att, setAtt] = useState<(ReadResult & { busy?: string; key: string })[]>([]);
   const reading = att.some(a => a.busy);
   const attach = async (list: FileList | null) => {
-    for (const f of [...(list || [])].slice(0, 4)) {
+    if (!list?.length || reading) return;
+    if (att.length + list.length > HOMEWORK_LIMITS.attachments) {
+      alert(`مسموح بـ${HOMEWORK_LIMITS.attachments} ملفات في الرسالة الواحدة.`);
+      return;
+    }
+    for (const f of Array.from(list)) {
       const key = uid();
       setAtt(a => [...a, { key, name: f.name, text: '', warnings: [], busy: 'بقرا…' }]);
       try {
@@ -969,6 +1207,15 @@ function Composer({ busy, deck, selected, clear, submit }: { busy: boolean; deck
   const go = () => {
     const t = text.trim() || (att.length ? (att.some(a => a.image) ? 'بص على الصورة دي' : 'استخدم الملف ده') : '');
     if (!t || busy || reading) return;
+    if (att.some(file => file.text.length > HOMEWORK_LIMITS.chatAttachment)) {
+      alert(`فيه مرفق أطول من ${HOMEWORK_LIMITS.chatAttachment.toLocaleString('en')} حرف. ابعت الجزء اللي عايز تعدّله.`);
+      return;
+    }
+    if (att.filter(file => file.image).length > 1) {
+      alert('ابعت صورة واحدة في الرسالة عشان تتقري مع طلبك.');
+      return;
+    }
+    if (!confirmFileWarnings(att)) return;
     submit(t, att.map(({ busy: _b, key: _k, ...r }) => r)); setText(''); setAtt([]);
   };
   const suggestions = deck ? ['خلّي الألوان أغمق', 'زوّد صور حقيقية', 'الشريحة دي زحمة', 'ضيف شريحة أسئلة في الآخر'] : ['زوّد أمثلة إكلينيكية', 'خلّي الأسلوب أبسط', 'زوّد مراجع أحدث', 'ضيف جزء عن العلاج'];

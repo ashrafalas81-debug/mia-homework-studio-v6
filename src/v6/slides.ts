@@ -48,9 +48,18 @@ export async function fontCss(theme: DeckTheme, inline = false) {
   return rules.join('\n');
 }
 
+function accentInk(hex: string) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return '#fff';
+  const [r, g, b] = hex.slice(1).match(/../g)!.map(pair => {
+    const value = parseInt(pair, 16) / 255;
+    return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
+  });
+  return .2126 * r + .7152 * g + .0722 * b > .179 ? '#111729' : '#fff';
+}
+
 export function baseCss(theme: DeckTheme, rtl: boolean) {
   const arabicFallback = rtl ? `'Cairo',` : '';
-  return `:root,.mia-root{--bg:${theme.bg};--surface:${theme.surface};--text:${theme.text};--muted:${theme.muted};--accent:${theme.accent};--accent2:${theme.accent2};--hfont:'${theme.headingFont}',${arabicFallback}system-ui,sans-serif;--bfont:'${theme.bodyFont}',${arabicFallback}system-ui,sans-serif}
+  return `:root,.mia-root{--bg:${theme.bg};--surface:${theme.surface};--text:${theme.text};--muted:${theme.muted};--accent:${theme.accent};--accent2:${theme.accent2};--accent-ink:${accentInk(theme.accent)};--accent2-ink:${accentInk(theme.accent2)};--hfont:'${theme.headingFont}',${arabicFallback}system-ui,sans-serif;--bfont:'${theme.bodyFont}',${arabicFallback}system-ui,sans-serif}
 .mia-root{width:${W}px;height:${H}px;overflow:hidden;position:relative;background:var(--bg);color:var(--text);font-family:var(--bfont);margin:0}
 .mia-root *{box-sizing:border-box}
 .mia-root .slide{width:${W}px;height:${H}px;position:relative;overflow:hidden;margin:0}
@@ -74,13 +83,14 @@ export function findImage(q: string, used: string[] = []) {
 }
 
 /** Replaces image placeholders with real images (data URLs) and adds a small credit line. */
-export async function fillImages(html: string): Promise<string> {
+export async function fillImages(html: string, allowRemote = true): Promise<string> {
   const doc = new DOMParser().parseFromString(`<div id="r">${html}</div>`, 'text/html');
   const imgs = [...doc.querySelectorAll('img[data-q]')] as HTMLImageElement[];
   const credits: string[] = [];
   await Promise.all(imgs.map(async img => {
     if (img.getAttribute('src')?.startsWith('data:')) return;
-    const found = await findImage(img.getAttribute('data-q') || '');
+    const query = img.getAttribute('data-q') || '';
+    const found = allowRemote && query.trim() ? await findImage(query) : null;
     if (found) { img.setAttribute('src', found.data); credits.push(found.attribution.split(' — ')[1] || found.attribution); }
     else {
       // No suitable licensed image: use an on-brand illustrated panel instead of an empty hole.
@@ -122,13 +132,64 @@ export async function rasterize(innerHtml: string, css: string, w: number, h: nu
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = bg; ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL(type, 0.86);
+  try {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL(type, 0.86);
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}
+
+/** Measure the same fixed-size document the rasterizer will export. */
+export async function clippedSlideText(html: string, css: string, rtl: boolean): Promise<string[]> {
+  const frame = document.createElement('iframe');
+  frame.sandbox.add('allow-same-origin');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = `position:fixed;inset:auto auto 0 -10000px;width:${W}px;height:${H}px;border:0;opacity:0;pointer-events:none`;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('تعذّر فحص حدود الشريحة.')), 8000);
+      frame.onload = () => { window.clearTimeout(timer); resolve(); };
+      frame.srcdoc = `<!doctype html><html dir="${rtl ? 'rtl' : 'ltr'}"><head><style>${css}
+html,body{margin:0}</style></head><body><div class="mia-root">${html}</div></body></html>`;
+      document.body.appendChild(frame);
+    });
+    const doc = frame.contentDocument!;
+    await doc.fonts.ready;
+    const root = doc.querySelector('.mia-root')!;
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const clipped = new Set<string>();
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.textContent?.trim();
+      const parent = node.parentElement;
+      if (!text || !parent || parent.closest('style,script,[aria-hidden="true"],svg')) continue;
+      const range = doc.createRange();
+      range.selectNodeContents(node);
+      for (const rect of range.getClientRects()) {
+        if (!rect.width || !rect.height) continue;
+        let outside = rect.left < -2 || rect.top < -2 || rect.right > W + 2 || rect.bottom > H + 2;
+        for (let el: HTMLElement | null = parent; el && el !== root && !outside; el = el.parentElement) {
+          const style = frame.contentWindow!.getComputedStyle(el);
+          if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+          const box = el.getBoundingClientRect();
+          if (style.overflowX !== 'visible' && (rect.left < box.left - 2 || rect.right > box.right + 2)) outside = true;
+          if (style.overflowY !== 'visible' && (rect.top < box.top - 2 || rect.bottom > box.bottom + 2)) outside = true;
+        }
+        if (outside) clipped.add(text);
+      }
+    }
+    return [...clipped];
+  } finally {
+    frame.remove();
+  }
 }
 
 export async function renderSlide(html: string, theme: DeckTheme, rtl: boolean, scale = 1.5, type: 'image/jpeg' | 'image/png' = 'image/jpeg'): Promise<string> {
   const css = `${await fontCss(theme, true)}\n${baseCss(theme, rtl)}`;
+  const clipped = await clippedSlideText(html, css, rtl);
+  if (clipped.length) throw new Error('في نص خارج مساحة الشريحة: ' + clipped[0].slice(0, 80));
   return rasterize(html, css, W, H, scale, theme.bg, rtl ? 'rtl' : 'ltr', 'mia-root', type);
 }
 
@@ -139,10 +200,13 @@ export async function exportPptx(title: string, slides: SlideState[], theme: Dec
   pptx.title = title; pptx.company = ''; pptx.author = '';
   let i = 0;
   for (const s of slides) {
-    if (s.status !== 'done') continue;
+    if (s.status !== 'done' || !s.html) continue;
     onProgress(++i);
     const slide = pptx.addSlide();
-    slide.addImage({ data: await renderSlide(s.html, theme, rtl, 1.5), x: 0, y: 0, w: 13.333, h: 7.5 });
+    const data = await renderSlide(s.html, theme, rtl, 1.5).catch(error => {
+      throw new Error(`الشريحة ${i} (${s.plan.title}): ${error instanceof Error ? error.message : String(error)}`);
+    });
+    slide.addImage({ data, x: 0, y: 0, w: 13.333, h: 7.5 });
     // Hidden-to-the-eye but searchable title text for accessibility and slide sorter names.
     slide.addText(s.plan.title, { x: 0, y: 7.5, w: 13.333, h: 0.01, fontSize: 1, color: theme.bg.replace('#', '') });
     if (s.notes) slide.addNotes(s.notes);
@@ -155,7 +219,7 @@ export async function exportDeckPdf(slides: SlideState[], theme: DeckTheme, rtl:
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'px', format: [W, H], hotfixes: ['px_scaling'] });
   let first = true, i = 0;
   for (const s of slides) {
-    if (s.status !== 'done') continue;
+    if (s.status !== 'done' || !s.html) continue;
     onProgress(++i);
     if (!first) pdf.addPage([W, H], 'landscape');
     first = false;

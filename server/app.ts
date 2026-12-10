@@ -14,10 +14,10 @@ const limits = new Map<string, { at: number; n: number }>();
 
 app.use(
   '/api/*',
-  bodyLimit({
-    maxSize: 2100000,
+  (c, next) => bodyLimit({
+    maxSize: c.req.path === '/api/convert/pptx' ? 15 * 1024 * 1024 : 2100000,
     onError: (c) => c.json({ message: 'Request too large. Select relevant text.' }, 413),
-  })
+  })(c, next)
 );
 
 app.use('/api/*', async (c, next) => {
@@ -91,6 +91,32 @@ app.post('/api/images', async c => {
   } catch {
     return c.json({image: null});
   }
+});
+
+
+app.post('/api/convert/pptx', async c => {
+  const base = c.env.OFFICE_CONVERTER_URL;
+  const token = c.env.OFFICE_CONVERTER_TOKEN;
+  if (!base || !token) throw new AIError('OFFICE_UNAVAILABLE', 'خدمة تحويل PowerPoint لسه ما اتوصلتش بالسيرفر.', 503);
+  const bytes = await c.req.arrayBuffer();
+  if (bytes.byteLength < 4 || new DataView(bytes).getUint32(0) !== 0x504b0304)
+    throw new AIError('INVALID_PPTX', 'اختار ملف PowerPoint بصيغة PPTX سليمة.', 422);
+  const response = await fetch(new URL('/pptx/pdf', base), {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/octet-stream' },
+    body: bytes, signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(80000)]),
+  });
+  if (!response.ok) {
+    const message = response.status === 422
+      ? 'الملف مش سليم أو فيه أكتر من ١٠٠ شريحة أو محتواه أكبر من حد التحويل.'
+      : 'تعذّر تحويل العرض دلوقتي. جرّب تاني أو استخدم ملف أصغر.';
+    throw new AIError('OFFICE_CONVERSION', message, response.status === 422 ? 422 : 502);
+  }
+  const slides = Number(response.headers.get('X-Slide-Count'));
+  if (!Number.isInteger(slides) || slides < 1 || slides > 100 || response.headers.get('Content-Type') !== 'application/pdf')
+    throw new AIError('INVALID_PDF', 'التحويل رجّع ملف غير صالح.', 502);
+  return new Response(response.body, { headers: {
+    'Content-Type': 'application/pdf', 'X-Slide-Count': String(slides), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+  } });
 });
 
 app.route('/api/v6', v6);

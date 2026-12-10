@@ -2,11 +2,12 @@ import { expect, it, vi } from 'vitest';
 import { app } from '../server/app';
 import { planBudget, sanitizeSlideHtml } from '../server/v6';
 import { distribute } from '../src/v6/engine';
+import type { ResearchOptions, V6Project } from '../src/v6/types';
 import { mockSources } from '../server/mock';
 
 const env = { ALLOW_LOCAL_MODE: 'true', MIA_MOCK_AI: 'true' } as any;
 const call = (path: string, body: any) => app.fetch(new Request('http://x/api/v6/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }), env);
-const ro = { path: 'research', topic: 'rotator cuff', sourceMode: 'scientific', pages: 10, language: 'English', level: 'UG', citationStyle: 'APA', minRefs: 10, recentYears: 10, extras: ['tables'], instructions: '' };
+const ro: ResearchOptions = { path: 'research', topic: 'rotator cuff', sourceMode: 'scientific', pages: 10, language: 'English', level: 'UG', citationStyle: 'APA', minRefs: 10, recentYears: 10, extras: ['tables'], instructions: '' };
 
 it('sizes the body so the PDF reaches the requested page count', () => {
   expect(planBudget({ pages: 10, sourceMode: "scientific", minRefs: 10 })).toBe(7 * 345);
@@ -106,4 +107,187 @@ it('keeps only safe, scoped CSS from the free design layer', async () => {
   expect(css).toContain('.mp .hdr{color:red}');
   expect(css).not.toMatch(/body|https|@import|fixed/);
   expect(sanitizeCss('.t h2{color:red} .mp p{x:y}', 'deck')).toBe('.t h2{color:red}');
+});
+
+const researchProject = (fields: Partial<V6Project>): V6Project => ({
+  id: 'research-test', kind: 'research', title: 'Research', createdAt: '', updatedAt: '',
+  status: 'working', progress: '', messages: [], sources: [],
+  cover: { student: '', university: '', faculty: '', course: '', professor: '', date: '' },
+  ...fields,
+});
+
+it('keeps table-only citations in the document reference order and reports a short bibliography', async () => {
+  const { projectReferences, researchReview } = await import('../src/v6/researchReview');
+  const [first, second] = mockSources(2);
+  const doc = researchProject({
+    ro: { ...ro, minRefs: 3 },
+    sources: [first, second],
+    sections: [{
+      id: 's1', heading: 'Results', paragraphs: [{ text: 'Observation.', sourceIds: [second.id] }],
+      tables: [{ title: 'Evidence', headers: ['Outcome'], rows: [['Pain']], sourceIds: [first.id] }],
+      diagram: null,
+    }],
+    citationReview: { s1: 1 },
+  });
+  expect(projectReferences(doc).map(s => s.id)).toEqual([second.id, first.id]);
+  expect(researchReview(doc)).toEqual([
+    'The draft cites 2 of the 3 requested references.',
+    'Unmatched citations were removed. Check the evidence before submitting.',
+  ]);
+});
+
+it('passes through the tail of accepted instructions and lab data and flags unmatched table citations', async () => {
+  const mock = await import('../server/mock');
+  const spy = vi.spyOn(mock, 'mockAI').mockReturnValueOnce({
+    id: 's1', heading: 'Results', paragraphs: [{ text: 'Observation.', sourceIds: [] }],
+    tables: [{ title: 'Evidence', headers: ['Outcome'], rows: [['Pain']], sourceIds: ['pmid:99999999'] }],
+    diagram: null, keyPoint: '',
+  });
+  try {
+    const r = await call('research/section', {
+      options: { ...ro, path: 'lab', instructions: 'a'.repeat(12500) + 'FINAL_REQUIREMENT', labData: 'b'.repeat(7000) + 'FINAL_MEASUREMENT' },
+      title: 'Methods and results', outline: ['Results'], section: { heading: 'Results', focus: 'Results', words: 200 },
+      index: 0, sourceIds: [], sources: [],
+    });
+    const result = await r.json();
+    expect(r.status).toBe(200);
+    expect(result.section.tables[0].sourceIds).toEqual([]);
+    expect(result.droppedCitations).toBe(1);
+    const input = JSON.parse(spy.mock.calls[0][2]);
+    expect(input.professorInstructions).toMatch(/FINAL_REQUIREMENT$/);
+    expect(input.labData).toMatch(/FINAL_MEASUREMENT$/);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it('rejects an incomplete PowerPoint plan instead of delivering a shorter deck', async () => {
+  const mock = await import('../server/mock');
+  const spy = vi.spyOn(mock, 'mockAI').mockReturnValueOnce({
+    title: 'Shoulder', subtitle: '', slides: [],
+  });
+  try {
+    const r = await call('deck/plan', {
+      topic: 'Shoulder mechanics', content: '', slides: 8, language: 'English', style: 'clinical',
+      imagery: 'mixed', notes: true, audience: 'Students', premium: false, sources: [],
+    });
+    expect(r.status).toBe(502);
+    expect((await r.json()).error).toBe('INVALID_OUTPUT');
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it('resumes a planned research job without asking the planner again', async () => {
+  const { resumeResearch } = await import('../src/v6/engine');
+  const project = researchProject({
+    ro: { ...ro, sourceMode: 'none' }, title: 'Research',
+    outline: [{ heading: 'Results', focus: 'Results', words: 200 }], sections: [null],
+    queries: [], sources: [],
+  });
+  const fetcher = vi.fn(async (input: string, init: RequestInit) => {
+    expect(input).toBe('/api/v6/research/section');
+    expect(JSON.parse(String(init.body)).index).toBe(0);
+    return Response.json({ section: { id: 's1', heading: 'Results', paragraphs: [{ text: 'Observation.', sourceIds: [] }], tables: [], diagram: null } });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await resumeResearch({
+      get: () => project, update: update => update(project),
+      say: vi.fn(), progress: vi.fn(), signal: new AbortController().signal,
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(project.status).toBe('ready');
+    expect(project.sections?.[0]?.id).toBe('s1');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps the confirmed assignment headings in order and protects them during section edits', async () => {
+  const options = { ...ro, assignment: true, requiredHeadings: ['Clinical comparison', 'Reflection'], instructions: 'Compare two approaches then reflect.' };
+  const result = await call('research/plan', options);
+  expect(result.status).toBe(200);
+  const plan = await result.json() as { sections: { heading: string; focus: string; words: number }[] };
+  expect(plan.sections.map(s => s.heading)).toEqual(options.requiredHeadings);
+  const revision = await call('research/section', {
+    options, title: 'Assignment', outline: options.requiredHeadings, section: plan.sections[0], index: 0,
+    sourceIds: [], sources: [], instruction: 'Revise the comparison', editRequest: 'Use this rubric',
+    editMaterials: [{name: 'rubric.txt', text: 'Include two approaches.'}],
+    previous: { id: 'existing-section', heading: options.requiredHeadings[0], paragraphs: [{text:'Prior comparison',sourceIds:[]}], tables: [], diagram: null },
+  });
+  expect(revision.status).toBe(200);
+  expect(await revision.json()).toMatchObject({ section: { id: 'existing-section', heading: options.requiredHeadings[0] } });
+});
+
+it('accepts planning for a forty-slide deck', async () => {
+  const r = await call('deck/plan', { topic: 'Learning strategies', content: '', slides: 40, language: 'English', style: 'modern', imagery: 'diagrams', notes: true, audience: 'students', premium: true, sources: [] });
+  expect(r.status).toBe(200);
+  expect((await r.json() as { slides: unknown[] }).slides).toHaveLength(40);
+});
+
+it('rejects a generated ending that misses the confirmed conclusion bullet count', async () => {
+  const mock = await import('../server/mock');
+  const spy = vi.spyOn(mock, 'mockAI').mockReturnValueOnce({
+    id: 's1', heading: 'Conclusion', paragraphs: [{ text: 'A conclusion without its required points.', sourceIds: [] }],
+    tables: [], diagram: null, keyPoint: '',
+  });
+  try {
+    const r = await call('research/section', { options: { ...ro, conclusionPoints: 3 }, title: 't', outline: ['Conclusion'],
+      section: { heading: 'Conclusion', focus: 'Summarize', words: 200 }, index: 0, sourceIds: [], sources: [] });
+    expect(r.status).toBe(502);
+    expect(await r.json()).toMatchObject({ error: 'INVALID_OUTPUT' });
+  } finally { spy.mockRestore(); }
+});
+
+it('prefers a timeline or diagram for spaced recall and a precise anatomy query for shoulder instability', async () => {
+  const { visualPlan } = await import('../src/v6/visualPlan');
+  const recall = visualPlan({ title: 'Case-Based Spaced Recall', keyMessage: 'Repeat the question at increasing intervals', layout: 'image_points', content: '', custom: false });
+  expect(recall.mode).toBe('diagram');
+  const anatomy = visualPlan({ title: 'Shoulder instability', keyMessage: 'Identify the glenoid', layout: 'image_points', content: '', custom: false });
+  expect(anatomy).toMatchObject({ mode: 'image', query: expect.stringContaining('glenoid humeral head') });
+});
+
+it('does not send reverse search images to Google without configured credentials', async () => {
+  const response = await call('images/reverse', { content: 'aGVsbG8gd29ybGQh' });
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ error: 'VISION_NOT_CONFIGURED' });
+});
+
+it('keeps a fifty-slide numbered outline in order and locks its titles', async () => {
+  const lines = Array.from({ length: 50 }, (_, i) => (i + 1) + '. Lesson ' + (i + 1) + ' | ' + (i === 0 ? 'cover' : i === 49 ? 'closing' : 'cards') + ' | Distinct teaching objective ' + (i + 1));
+  const r = await call('deck/plan', { topic: 'Fifty lessons', content: lines.join('\n'), slides: 50, language: 'English', style: 'modern', imagery: 'photos', notes: true, audience: 'students', premium: false, sources: [] });
+  expect(r.status).toBe(200);
+  const data = await r.json() as { slides: { title: string; lockedTitle: boolean }[] };
+  expect(data.slides.map(s => s.title)).toEqual(lines.map((_, i) => 'Lesson ' + (i + 1)));
+  expect(data.slides.every(s => s.lockedTitle)).toBe(true);
+});
+
+it('requires full cuff coverage and a real landmarks diagram instead of accepting generic anatomy', async () => {
+  const { visualPlan } = await import('../src/v6/visualPlan');
+  const slide = { title: 'Rotator Cuff Muscles', keyMessage: 'See all four muscles', content: '', layout: 'image_points', custom: false };
+  expect(visualPlan(slide)).toMatchObject({ mode: 'image', required: true, allowGray: false });
+  expect(visualPlan({ ...slide, title: 'Shoulder Landmarks' })).toMatchObject({ required: true, allowGray: false });
+  const { planetPortrait } = await import('../src/v6/curatedVisuals');
+  expect(planetPortrait('Neptune: Planet Portrait')?.full).toContain('neptune.jpg');
+  expect(planetPortrait('Comparing Jupiter and Saturn')).toBeUndefined();
+});
+
+it('keeps only valid unique visual assignments and leaves the cover and close intact', async () => {
+  const resp = await call('deck/visual-plan', {
+    slides: ['Cover', 'Brain overview', 'Brainstem', 'Summary'],
+    images: ['Cover', 'Brain overview', 'Brain overview', 'Summary', 'Missing'],
+  });
+  expect(resp.status).toBe(200);
+  expect(await resp.json()).toEqual({ images: [{ image: 1, slide: 2 }], designs: [] });
+});
+
+it('locates supported assignment evidence and downgrades invented matches', async () => {
+  const { groundAssignmentChecks } = await import('../server/v6');
+  const result = groundAssignmentChecks([
+    { requirement: 'Introduction', status: 'met', evidence: 'This report introduces the topic.', suggestion: '' },
+    { requirement: 'References', status: 'met', evidence: 'An invented source', suggestion: '' },
+    { requirement: 'Results', status: 'missing', evidence: '', suggestion: '' },
+  ], '[Page 3]\nThis report introduces the topic.', true);
+  expect(result.map(item => [item.status, item.location])).toEqual([['met', 'صفحة 3'], ['uncertain', ''], ['uncertain', '']]);
 });

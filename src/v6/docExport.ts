@@ -1,4 +1,5 @@
 import { defaults, project as blank, type AcademicSection, type Project } from '../../shared/model';
+import { researchReview } from './researchReview';
 import type { V6Project } from './types';
 
 /** Adapts a v6 research/lab project to the proven PDF and Word design engines. */
@@ -11,7 +12,7 @@ export function toLegacy(p: V6Project): Project {
     id: p.id,
     title: p.title,
     settings: { ...defaults, language: o.language, citationStyle: o.citationStyle, theme: 'conference' },
-    doc: { title: p.title, language: o.language, sections, limitations: [] },
+    doc: { title: p.title, language: o.language, sections, limitations: researchReview(p) },
     sources: p.sources,
     selected: p.sources.map(s => s.id),
     brief: (o.path === 'lab' ? { taskType: 'lab-report' } : null) as any,
@@ -27,5 +28,12 @@ export async function researchPdf(p: V6Project) {
 
 export async function researchWord(p: V6Project) {
   const { word } = await import('../export');
-  return word(toLegacy(p));
+  const { DOC_THEMES, DEFAULT_DOC_STYLE } = await import('./docDesign');
+  const theme = DOC_THEMES[p.docStyle?.theme || DEFAULT_DOC_STYLE.theme];
+  const rtl = p.ro?.language === 'Arabic';
+  const label = p.kind === 'lab' ? (rtl ? 'تقرير معملي' : 'Lab Report')
+    : p.ro?.assignment ? (rtl ? 'تكليف دراسي' : 'Assignment') : (rtl ? 'بحث أكاديمي' : 'Research Paper');
+  const line = { auto: 320, '1.15': 276, '1.5': 360, '2': 480 }[p.docFormat?.lineSpacing || 'auto'];
+  const margin = { narrow: 850, normal: 1134, wide: 1474 }[p.docFormat?.margins || 'normal'];
+  return word(toLegacy(p), { accent: theme.accent.slice(1), label, line, margin });
 }
