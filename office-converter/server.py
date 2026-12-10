@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -45,6 +46,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', mime)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
+        self.cors()
         if pages:
             self.send_header('X-Slide-Count', str(pages))
         self.end_headers()
@@ -53,15 +55,42 @@ class Handler(BaseHTTPRequestHandler):
     def error(self, status, message):
         self.respond(status, json.dumps({'message': message}).encode(), 'application/json')
 
+    def cors(self):
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Expose-Headers', 'X-Slide-Count')
+
+    def do_OPTIONS(self):
+        if self.path != '/pptx/pdf':
+            return self.error(404, 'Not found.')
+        self.send_response(204)
+        self.cors()
+        self.send_header('Access-Control-Allow-Methods', 'POST, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+        self.end_headers()
+
+    def authorized(self, length):
+        header = self.headers.get('Authorization', '')
+        origin = self.headers.get('Origin', '')
+        if not origin:
+            return hmac.compare_digest(header.encode(), f'Bearer {KEY}'.encode())
+        match = re.fullmatch(r'Bearer ([0-9]{1,12})\.([0-9]{1,8})\.([a-f0-9]{64})', header)
+        if not match:
+            return False
+        expires, size, signature = match.groups()
+        if size != length or not 0 < int(expires) - time.time() <= 125:
+            return False
+        expected = hmac.new(KEY.encode(), f'{expires}:{size}:{origin}'.encode(), 'sha256').hexdigest()
+        return hmac.compare_digest(signature, expected)
+
     def do_POST(self):
         self.connection.settimeout(25)
         if self.path != '/pptx/pdf':
             return self.error(404, 'Not found.')
-        if not hmac.compare_digest(self.headers.get('Authorization', '').encode(), f'Bearer {KEY}'.encode()):
-            return self.error(401, 'Unauthorized.')
         length = self.headers.get('Content-Length', '')
         if not re.fullmatch(r'[0-9]{1,8}', length) or not 0 < int(length) <= LIMIT:
             return self.error(413, 'Upload a PPTX up to 15 MiB.')
+        if not self.authorized(length):
+            return self.error(401, 'Unauthorized or expired upload ticket.')
         if not SLOTS.acquire(blocking=False):
             return self.error(503, 'The converter is busy.')
         try:

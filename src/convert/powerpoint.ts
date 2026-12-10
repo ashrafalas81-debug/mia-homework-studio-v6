@@ -7,9 +7,17 @@ export async function renderPowerPoint(file: File, signal: AbortSignal) {
   if (!/\.pptx$/i.test(file.name) || file.size < 4 || file.size > pptxMaxBytes) {
     throw new Error('اختار ملف PPTX بحجم لحد ١٥ ميجا.');
   }
-  const response = await fetch('/api/convert/pptx', {
+  const session = await fetch('/api/convert/pptx-ticket', {
+    method: 'POST', signal,
+    headers: { ...await headers(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ size: file.size }),
+  });
+  const access = await session.json().catch(() => null);
+  if (!session.ok || !access?.url || !access?.ticket)
+    throw new Error(access?.message || 'تعذّر تجهيز تصريح رفع العرض.');
+  const response = await fetch(access.url,  {
     method: 'POST', body: file, signal,
-    headers: { ...await headers(), 'Content-Type': 'application/octet-stream' },
+    headers: { Authorization: 'Bearer ' + access.ticket, 'Content-Type': 'application/octet-stream' },
   });
   if (!response.ok) {
     const error = await response.json().catch(() => null);

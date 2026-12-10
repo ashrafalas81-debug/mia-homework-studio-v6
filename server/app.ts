@@ -94,6 +94,21 @@ app.post('/api/images', async c => {
 });
 
 
+app.post('/api/convert/pptx-ticket', async c => {
+  const base = c.env.OFFICE_CONVERTER_URL;
+  const secret = c.env.OFFICE_CONVERTER_TOKEN;
+  if (!base || !secret) throw new AIError('OFFICE_UNAVAILABLE', 'خدمة تحويل PowerPoint غير متاحة.', 503);
+  const { size } = z.object({ size: z.number().int().min(4).max(15 * 1024 * 1024) }).strict().parse(await c.req.json());
+  const origin = c.req.header('Origin') || new URL(c.req.url).origin;
+  const expires = Math.floor(Date.now() / 1000) + 120;
+  const payload = `${expires}:${size}:${origin}`;
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(payload)));
+  const hex = [...signature].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  return c.json({ url: new URL('/pptx/pdf', base).href, ticket: `${expires}.${size}.${hex}` });
+});
+
 app.post('/api/convert/pptx', async c => {
   const base = c.env.OFFICE_CONVERTER_URL;
   const token = c.env.OFFICE_CONVERTER_TOKEN;
