@@ -600,7 +600,7 @@ function DeckForm({ back, start, research, originId }: { originId?: string; back
         <Chips value={o.imagery} onChange={v => set('imagery', v)} options={[['mixed', 'مزيج ذكي'], ['photos', 'صور طبية حقيقية'], ['diagrams', 'Diagrams ورسومات'], ['illustrations', 'أيقونات ورسوم']]} />
       </Field>
       <Field label="الجمهور"><Chips value={o.audience} onChange={v => set('audience', v)} options={[['Physical therapy and medical students', 'طلبة'], ['Professors and examination committee', 'دكاترة / لجنة'], ['Patients and general public', 'مرضى / عامة']]} /></Field>
-      <Field label="طريقة التصميم" hint={o.hybrid ? 'حد الطلبات المدفوعة للعرض حتى ٥٠ شريحة $0.045، منها $0.0265 لمراجعة Claude.' : undefined}>
+      <Field label="طريقة التصميم" hint={o.hybrid ? 'حد الطلبات المدفوعة للعرض حتى ٥٠ شريحة $0.045، منها $0.0175 لمراجعة Claude.' : undefined}>
         <Chips value={o.hybrid ? 'hybrid' : 'economy'} onChange={v => set('hybrid', v === 'hybrid')}
           options={[['hybrid', 'هجين', 'Claude يراجع توزيع الصور والتخطيطات في طلب واحد'], ['economy', 'اقتصادي', 'قوالب جاهزة وتصميم من الكود']]} />
       </Field>
