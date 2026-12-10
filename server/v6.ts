@@ -386,7 +386,7 @@ v6.post('/deck/fill', async c => {
     const input = b.slides.map(s => ({ t: String(s.title || '').slice(0, 85), l: String(s.layout || 'cards'), c: String(s.content || '').slice(0, 230) }));
     const result = await ai(c, compact,
       `Write one slide per input, in order, in ${b.language}. Keep facts from c. Use subtitle as a one-line takeaway. Rows: comparison = two rows [heading, point, point]; table = header then data (up to five rows); chart/stats/timeline = [heading, short text, supplied numerical or time value]; stat = first row [number, label] then teaching points; other body layouts = 2–4 rows [heading, short text]. Cover, section, closing need no rows. Never invent numbers or sources. ${b.notes ? 'Notes: one or two short presenter sentences.' : 'Notes: empty string.'}`,
-      JSON.stringify(input), 2000, 'writer', 'low', undefined, .0014, b.freeOnly);
+      JSON.stringify(input), 2600, 'writer', 'low', undefined, .0023, b.freeOnly);
     if (result.slides.length !== input.length) throw new AIError('INVALID_OUTPUT', 'The writer returned the wrong number of slides.', 502);
     return c.json({ slides: input.map(({ t, l }, i) => {
       const layout = LayoutEnum.safeParse(l);
@@ -420,7 +420,7 @@ FIELD RULES (fill only fields the layout uses; others: "" or []):
 - notes: ${b.notes ? (b.hybrid ? '35–65 words of teaching notes with one example or exam tip.' : '80–140 words of natural speaker notes that teach the slide (explanation, example, exam tip).') : '""'}
 Language of all visible text: ${b.language}${b.language === 'Arabic' ? ' (keep medical terms in English where natural)' : ''}. Audience: ${b.audience}. Return exactly one entry per slide, same order.`,
     JSON.stringify({ DECK_TITLE: b.deckTitle, SLIDES: b.slides, CURRENT: b.current || null, INSTRUCTION: b.instruction || null, REFERENCES: b.referencesText || '' }),
-    Math.min(14000, Math.max(5000, 2500 + b.slides.length * (b.notes ? 800 : 520))), 'writer', 'low', undefined, b.hybrid ? .0014 : undefined, b.freeOnly);
+    Math.min(14000, Math.max(5000, 2500 + b.slides.length * (b.notes ? 800 : 520))), 'writer', 'low', undefined, b.hybrid ? .0023 : undefined, b.freeOnly);
   if (out.slides.length < b.slides.length) throw new AIError('INVALID_OUTPUT', 'The writer returned fewer slides than requested.', 502);
   return c.json({ slides: out.slides.slice(0, b.slides.length) });
 });
@@ -444,7 +444,7 @@ v6.post('/deck/visual-plan', async c => {
   }
   const result = await ai(c, VisualDecisions,
     'Act as a presentation art director. Assign selected images by their labels only to clearly matching slides. Omit ambiguous matches. Image indices are zero-based; slide numbers are one-based. Use each image and each slide at most once. Never assign images to the cover or close. Suggest up to six layout changes where the title supports a specific instructional exhibit. Keep all titles and order. Never invent assets or data.',
-    JSON.stringify(b), 440, 'designer', 'low', undefined, .0265);
+    JSON.stringify(b), 440, 'designer', 'low', undefined, .0175);
   const usedSlides = new Set<number>();
   const usedImages = new Set<number>();
   const accept = (slide: number) => slide > 1 && slide < b.slides.length && !usedSlides.has(slide);
