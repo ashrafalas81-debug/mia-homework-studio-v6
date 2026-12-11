@@ -340,7 +340,8 @@ export class Provider implements AIProvider {
     private overrideModel?: string,
     private imageData?: string,
     private effort: 'low' | 'medium' | 'high' = 'low',
-    private reserveRetry?: (tokens: number) => Promise<void>
+    private reserveRetry?: (tokens: number) => Promise<void>,
+    private concise = false
   ) {}
 
   get model() {
@@ -505,7 +506,7 @@ export class Provider implements AIProvider {
             max_completion_tokens: this.name === 'groq' ? tokens : undefined,
             max_tokens: this.name === 'openrouter' ? tokens : undefined,
             reasoning_effort: isReasoningModel ? this.effort : undefined,
-            reasoning: this.name === 'openrouter' && this.supportsReasoning && !relaxed ? { effort: this.effort, exclude: true } : undefined,
+            reasoning: this.name === 'openrouter' && this.supportsReasoning && !relaxed ? (this.concise ? { enabled: false } : { effort: this.effort, exclude: true }) : undefined,
             response_format: relaxed && format?.type === 'json_schema' ? { type: 'json_object' } : format,
             ...(this.name === 'openrouter'
               ? {
@@ -739,7 +740,7 @@ export async function route<T>(
   env: Env, schema: z.ZodType<T>, system: string, user: string, tokens: number,
   allowPaid: boolean, userId: string | null, signal?: AbortSignal,
   request: typeof fetch = fetch, preferPaid = false, imageData?: string,
-  opts: { role?: 'fast' | 'writer' | 'designer'; effort?: 'low' | 'medium' | 'high'; cap?: number; onlyModel?: string; freeOnly?: boolean } = {}
+  opts: { role?: 'fast' | 'writer' | 'designer'; effort?: 'low' | 'medium' | 'high'; cap?: number; onlyModel?: string; freeOnly?: boolean; concise?: boolean } = {}
 ) {
   const paidAllowed = !opts.freeOnly && env.OPENROUTER_ENABLED === 'true' &&
     (allowPaid || env.OWNER_PAID_ENABLED === 'true') && !!env.OPENROUTER_API_KEY;
@@ -749,13 +750,14 @@ export async function route<T>(
     const p = new Provider('openrouter', env, request, model, imageData, opts.effort || 'low', async retryTokens => {
       const estimate = await p.estimateCost(input, retryTokens);
       const extra = estimate === null ? NaN : estimate + (imageData ? 0.01 : 0);
+      if (opts.concise) throw new AIError('OUTPUT_LIMIT', 'The short answer exceeded the allotted output.', 422);
       if (opts.cap !== undefined) throw new AIError('BUDGET_EXHAUSTED', 'The capped request cannot be expanded.', 429);
       const operationCap = Number(env.PAID_MAX_OPERATION_USD || 0.25);
       if (!Number.isFinite(extra) || reserved + extra > operationCap)
         throw new AIError('BUDGET_EXHAUSTED', 'The expanded response exceeds the per-operation spending limit.', 429);
       await reservePaidBudget(env, userId, extra);
       reserved += extra;
-    });
+    }, opts.concise || (opts.cap !== undefined && opts.role === 'writer'));
     await p.getCapabilities();
     if (imageData && !(await p.getCapabilities()).vision) throw new AIError('VISION_UNAVAILABLE', 'The configured model does not support image understanding.', 503);
     let outputTokens = tokens;
