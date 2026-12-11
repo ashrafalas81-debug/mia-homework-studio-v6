@@ -127,7 +127,7 @@ v6.post('/research/plan', async c => {
   const task = lab ? 'lab report' : o.assignment ? 'assignment' : 'research paper';
   const isFrontOrBackMatter = (heading: string) => {
     const plain = heading.replace(/^(?:[IVXLCDM]+|\d+|[A-Z])[.)\-:]\s+/i, '').trim().toLowerCase();
-    return plain === o.topic.trim().toLowerCase() || /^(?:suggested |proposed )?(?:physical therapy |physiotherapy )?(?:protocol|research paper) for /i.test(plain) ||
+    return plain === o.topic.trim().toLowerCase() ||
       /^(?:(?:cover|title)(?: page)?|table of contents|contents|references(?: and bibliography)?|bibliography|صفحة العنوان|الغلاف|الفهرس|المراجع)$/.test(plain);
   };
   const required = (o.requiredHeadings || []).filter(heading => !isFrontOrBackMatter(heading));

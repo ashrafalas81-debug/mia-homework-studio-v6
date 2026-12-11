@@ -435,7 +435,7 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
     setBriefBusy(true); setBriefError('');
     try {
       const { instructions: _instructions, labData: _labData, ...settings } = o;
-      const result = await api('v6/research/brief', { messages: next, document, settings });
+      const result = await api('v6/research/brief', { messages: next, document, settings }, AbortSignal.timeout(25_000));
       setIntake(next); setMessage('');
       setBriefReply(result);
       setConversation(old => [...old, ...(!initial ? [{ id: uid(), role: 'user' as const, at: now(), content: request }] : []),
@@ -447,7 +447,9 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
         conclusionPoints: result.conclusionPoints ?? old.conclusionPoints,
       }));
       if (result.requiredHeadings.length && (!initial || !headings.trim())) setHeadings(result.requiredHeadings.join('\n'));
-    } catch (error) { setBriefError((error as Error).message); }
+    } catch (error) {
+      setBriefError((error as Error).name === 'TimeoutError' ? 'مراجعة الشات أخدت وقت أطول من المتوقع. تقدر تحفظ التعديل يدويًا أو تعيد المحاولة.' : (error as Error).message);
+    }
     finally { setBriefBusy(false); }
   };
 
@@ -481,7 +483,7 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
         } else if (step >= 2) submit();
         else setStep(step + 1);
       }}
-      disabled={(step === 3 && !!message.trim()) || o.topic.trim().length < 3 || (lab && !o.labData?.trim()) || u.busy || briefBusy || photoBusy || coverBusy || audioBusy || (step >= 1 && hasReview && reviewed !== sourceKey) || (step === 3 && !briefReply)}
+      disabled={(step === 3 && !!message.trim()) || o.topic.trim().length < 3 || (lab && !o.labData?.trim()) || u.busy || briefBusy || photoBusy || coverBusy || audioBusy || (step >= 1 && hasReview && reviewed !== sourceKey) || (step === 3 && !briefReply && !briefError)}
       cta={step < 2 ? 'التالي' : lab ? 'ابدأ التقرير' : step === 2 ? 'راجع المطلوب مع الشات' : 'نفّذ البحث'}>
       {!lab && step === 3 ? <p className="guided-summary">٤ من ٤ · تأكيد التنفيذ</p> : <Steps titles={['المطلوب', 'المرفقات', 'الإعدادات']} current={step} />}
       {step > 0 && <p className="guided-summary"><bdi>{o.topic}</bdi> <button type="button" onClick={() => setStep(0)}>تعديل</button></p>}
@@ -568,9 +570,14 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
         {briefBusy && <p role="status">براجع العنوان والتعليمات والإعدادات…</p>}
         {briefError && <p role="alert">{briefError}</p>}
         {!briefReply && !briefBusy && <button type="button" className="ghost" onClick={() => void requestBrief(true)}>أعد مراجعة المطلوب</button>}
-        {briefReply && <>
+        {(briefReply || briefError) && <>
           <label>عايز تعدّل إيه؟<textarea rows={3} value={message} maxLength={4000} onChange={e => setMessage(e.target.value)} /></label>
           <button type="button" className="ghost" disabled={!message.trim() || briefBusy || intake.length >= 8} onClick={() => void requestBrief()}>ابعت التعديل للشات</button>
+          {briefError && message.trim() && <button type="button" className="ghost" onClick={() => {
+            setO(old => ({ ...old, instructions: [old.instructions, message.trim()].filter(Boolean).join('\n\n') }));
+            setConversation(old => [...old, { id: uid(), role: 'user', at: now(), content: message.trim() }]);
+            setMessage(''); setStep(2);
+          }}>احفظ التعديل وراجع الإعدادات يدويًا</button>}
           <p>أقترح صورة مرتبطة بموضوع البحث للغلاف، وصور توضيحية للأجزاء اللي محتاجاها. ارجع للمرفقات عشان تضيف صور داخل البحث.</p>
           <label className="upload-btn guided-upload">ارفع صورة الغلاف<input type="file" accept="image/jpeg,image/png,image/webp" disabled={coverBusy} onChange={async e => {
             const file = e.currentTarget.files?.[0];
