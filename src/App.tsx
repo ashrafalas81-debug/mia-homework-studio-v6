@@ -1,3 +1,4 @@
+import { BriefAudio } from './v6/BriefAudio';
 import { Steps } from './ui/Steps';
 import { HOMEWORK_LIMITS } from '../shared/v6Limits';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
@@ -170,7 +171,7 @@ export default function App() {
         </>}
       </main>}
       {view.name === 'form' && (view.kind === 'deck'
-        ? <DeckForm originId={deckOrigin} back={() => setView({ name: 'home' })} research={[...store.map.values()].filter(p => p.kind !== 'deck' && p.sections?.some(Boolean))} start={start} />
+        ? <DeckForm originId={deckOrigin} back={() => deckOrigin ? setView({ name: 'project', id: deckOrigin }) : setView({ name: 'home' })} research={[...store.map.values()].filter(p => p.kind !== 'deck' && p.sections?.some(Boolean))} start={start} />
         : <ResearchForm key={view.kind} kind={view.kind} back={() => go(view.kind === 'lab' ? '/research' : '/')} openLab={() => go('/lab-report')} start={start} />)}
       {project && <Workspace key={project.id} p={project} back={() => setView({ name: 'home' })}
         busy={project.status === 'working'}
@@ -412,6 +413,10 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
     finally { setPhotoBusy(false); }
   }
   const [cover, setCover] = useState({ ...blankCover });
+  const [coverImage, setCoverImage] = useState<string>();
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [audioBusy, setAudioBusy] = useState(false);
+  const [conversation, setConversation] = useState<Msg[]>([]);
   const [reviewed, setReviewed] = useState<string>();
   const [headings, setHeadings] = useState('');
   const u = useUpload();
@@ -421,27 +426,33 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
   const hasReview = extracted.trim().length > 0;
   const [review, setReview] = useState<{ key: string; text: string }>();
   const brief = review?.key === sourceKey ? review.text : extracted;
-  const requestBrief = async () => {
-    if ((!message.trim() && !brief.trim()) || message.length > 4000 || intake.length >= 8 || briefBusy || u.busy) return;
-    const next = [...intake, message.trim() || 'استخرج المطلوب للتسليم من الملف المرفق.'];
+  const requestBrief = async (initial = false) => {
+    const request = message.trim();
+    if ((!initial && !request) || request.length > 4000 || intake.length >= 8 || briefBusy || u.busy) return;
+    const next = initial ? ['لخّص المطلوب من الإعدادات وتعليمات الدكتور، واقترح ترتيب البحث قبل التنفيذ.'] : [...intake, request];
+    const document = [o.instructions, brief].filter(Boolean).join('\n\n');
+    if (document.length > HOMEWORK_LIMITS.instructions) { setBriefError('التعليمات أطول من الحد المتاح. اختار الأجزاء المطلوبة.'); return; }
     setBriefBusy(true); setBriefError('');
     try {
-      const result = await api('v6/research/brief', { messages: next, document: brief });
+      const { instructions: _instructions, labData: _labData, ...settings } = o;
+      const result = await api('v6/research/brief', { messages: next, document, settings });
       setIntake(next); setMessage('');
       setBriefReply(result);
-      setO(old => ({
-        ...old, instructions: next.join('\n\n'), topic: result.topic ?? old.topic, pages: result.pages ?? old.pages,
+      setConversation(old => [...old, ...(!initial ? [{ id: uid(), role: 'user' as const, at: now(), content: request }] : []),
+        { id: uid(), role: 'assistant', at: now(), content: [result.summary, result.question].filter(Boolean).join('\n\n') }]);
+      if (!initial) setO(old => ({
+        ...old, pages: result.pages ?? old.pages,
         language: result.language ?? old.language, assignment: result.assignment ?? old.assignment,
         citationStyle: result.citationStyle ?? old.citationStyle, sourceMode: result.sourceMode ?? old.sourceMode,
         conclusionPoints: result.conclusionPoints ?? old.conclusionPoints,
       }));
-      if (result.requiredHeadings.length) setHeadings(result.requiredHeadings.join('\n'));
+      if (result.requiredHeadings.length && (!initial || !headings.trim())) setHeadings(result.requiredHeadings.join('\n'));
     } catch (error) { setBriefError((error as Error).message); }
     finally { setBriefBusy(false); }
   };
 
   const submit = () => {
-    const instructions = [o.instructions, brief].filter(Boolean).join('\n\n');
+    const instructions = [o.instructions, brief, ...intake.slice(1)].filter(Boolean).join('\n\n');
     const requiredHeadings = headings.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     if (requiredHeadings.length > 14 || requiredHeadings.some(line => line.length > 200) || new Set(requiredHeadings).size !== requiredHeadings.length) {
       alert('اكتب لحد ١٤ عنوان مختلف، كل عنوان في سطر وبحد أقصى ٢٠٠ حرف.');
@@ -455,27 +466,31 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
     const p = newProject(kind, o.topic);
     p.ro = { ...o, instructions, ...(requiredHeadings.length ? { requiredHeadings } : {}) };
     p.cover = cover;
+    if (!lab) { p.coverImage = coverImage ?? null; p.docFormat = { ...DEFAULT_FORMAT, referencesPage: true }; }
     if (photos.length) p.studentFigures = photos;
     p.messages = [{ id: uid(), role: 'user', at: now(), content: `${lab ? 'Lab report' : 'بحث'}: **${o.topic}**\n${o.pages} صفحة · ${o.language === 'Arabic' ? 'عربي' : 'English'} · ${o.sourceMode === 'none' ? 'بدون مراجع' : `${o.citationStyle} · ${o.minRefs}+ مرجع`}` }];
+    p.messages.push(...conversation);
     start(p);
   };
   return (
     <FormShell title={lab ? 'تقرير معمل' : 'بحث أو Assignment'} icon={lab ? '🧪' : '📚'} back={step > 0 ? () => setStep(step - 1) : back}
-      submit={step === 2 ? submit : () => {
-        if (step === 1 && message.trim()) setO(old => ({ ...old, instructions: [old.instructions, message.trim()].filter(Boolean).join('\n\n') }));
-        if (step === 1) setMessage('');
-        setStep(step + 1);
+      submit={() => {
+        if (step === 2 && !lab) {
+          setStep(3); setConversation([]); setBriefReply(undefined);
+          void requestBrief(true);
+        } else if (step >= 2) submit();
+        else setStep(step + 1);
       }}
-      disabled={o.topic.trim().length < 3 || (lab && !o.labData?.trim()) || u.busy || briefBusy || photoBusy || (step >= 1 && hasReview && reviewed !== sourceKey)}
-      cta={step < 2 ? 'التالي' : lab ? 'ابدأ التقرير' : o.assignment ? 'ابدأ الـAssignment' : 'ابدأ البحث'}>
-      <Steps titles={['المطلوب', 'المرفقات', 'المراجعة']} current={step} />
+      disabled={(step === 3 && !!message.trim()) || o.topic.trim().length < 3 || (lab && !o.labData?.trim()) || u.busy || briefBusy || photoBusy || coverBusy || audioBusy || (step >= 1 && hasReview && reviewed !== sourceKey) || (step === 3 && !briefReply)}
+      cta={step < 2 ? 'التالي' : lab ? 'ابدأ التقرير' : step === 2 ? 'راجع المطلوب مع الشات' : 'نفّذ البحث'}>
+      {!lab && step === 3 ? <p className="guided-summary">٤ من ٤ · تأكيد التنفيذ</p> : <Steps titles={['المطلوب', 'المرفقات', 'الإعدادات']} current={step} />}
       {step > 0 && <p className="guided-summary"><bdi>{o.topic}</bdi> <button type="button" onClick={() => setStep(0)}>تعديل</button></p>}
       {step === 0 && <>
       {!lab && <button type="button" className="ghost" onClick={openLab}>عندي تقرير معمل</button>}
       {!lab && <Field label="نوع التسليم">
         <Chips value={o.assignment ? 'assignment' : 'research'} onChange={v => setO(prev => ({ ...prev, assignment: v === 'assignment', extras: v === 'assignment' ? prev.extras.filter(extra => extra !== 'abstract') : prev.extras }))} options={[[ 'research', 'بحث علمي' ], [ 'assignment', 'Assignment' ]]} />
       </Field>}
-      <Field label={lab ? 'اسم التجربة / الموضوع' : 'موضوع البحث'} hint="اكتبه بالعربي أو الإنجليزي">
+      <Field label={lab ? 'اسم التجربة / الموضوع' : 'عنوان البحث كما يظهر على الغلاف'} hint="المستوى الدراسي بيحدد عمق الشرح فقط">
         <textarea rows={2} value={o.topic} onChange={e => set('topic', e.target.value)} placeholder={lab ? 'مثال: Effect of exercise on heart rate' : 'مثال: Rotator cuff tendinopathy: assessment and rehabilitation'} autoFocus />
       </Field>
       {!lab && <Upload u={u} label="ارفع ملف المطلوب أو تعليمات الدكتور" />}
@@ -487,6 +502,7 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
       <Field label="تعليمات الدكتور (اختياري)" hint="ارفع الملف أو صورة، أو اكتبها">
         <Upload u={u} label="ارفع ملف أو صورة" />
         <textarea rows={2} value={o.instructions} onChange={e => set('instructions', e.target.value)} placeholder="أي شروط معينة من الدكتور…" />
+        {!lab && <BriefAudio onBusy={setAudioBusy} onText={value => setO(old => ({ ...old, instructions: [old.instructions, value].filter(Boolean).join('\n\n') }))} />}
       </Field>
       {hasReview && <Field label="النص المقروء من تعليمات الدكتور" hint="راجع النص وعدّل أي جزء اتقرا غلط قبل التوليد.">
         <textarea rows={7} dir="auto" value={brief} onChange={event => { setReview({ key: sourceKey, text: event.target.value }); setReviewed(undefined); }} />
@@ -503,12 +519,6 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
           <button type="button" className="ghost" onClick={() => setPhotos(old => old.filter((_, index) => index !== i))}>إزالة الصورة</button>
         </div>)}</div>
       </Field>}
-      {!lab && <details className="cover-box"><summary>ناقش المطلوب في الشات</summary>
-        <textarea aria-label="رسالتك" rows={3} maxLength={4000} value={message} onChange={e => setMessage(e.target.value)} />
-        <button type="button" className="ghost" disabled={(!message.trim() && !brief.trim()) || briefBusy || u.busy || intake.length >= 8} onClick={() => void requestBrief()}>ابعت للشات</button>
-        {briefError && <p role="alert">{briefError}</p>}
-        {briefReply && <p role="status" dir="auto">{briefReply.summary} {briefReply.question}</p>}
-      </details>}
       </>}
       {step === 2 && <>
       <h2>راجع إعدادات التسليم</h2>
@@ -529,7 +539,7 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
         <Chips value={o.level} onChange={v => set('level', v)} options={[['Undergraduate (years 1–2)', 'سنة أولى/تانية'], ['Undergraduate (years 3–5)', 'سنين متقدمة'], ['Internship / postgraduate', 'امتياز / دراسات عليا']]} />
       </Field>
       {o.sourceMode !== 'none' && <>
-        <Field label="نظام المراجع"><Chips value={o.citationStyle} onChange={v => set('citationStyle', v)} options={[['APA', 'APA 7'], ['Vancouver', 'Vancouver'], ['Harvard', 'Harvard']]} /></Field>
+        <Field label="نظام المراجع"><Chips value={o.citationStyle} onChange={v => set('citationStyle', v)} options={[['APA', 'APA 7', 'اسم المؤلف والسنة جنب الفقرة، مثل (Smith, 2024).'], ['Vancouver', 'Vancouver', 'رقم جنب الفقرة، مثل [1]، بنفس ترتيب ظهور المراجع.'], ['Harvard', 'Harvard', 'اسم المؤلف والسنة جنب الفقرة، وقائمة مراجع بصيغة Harvard.']]} /></Field>
         <div className="row2">
           <Field label="أقل عدد مراجع"><Chips value={o.minRefs} onChange={v => set('minRefs', v)} options={[[5, '5'], [10, '10'], [15, '15'], [20, '20']]} /></Field>
           <Field label="حداثة المراجع"><Chips value={o.recentYears} onChange={v => set('recentYears', v)} options={[[5, 'آخر 5 سنين'], [10, 'آخر 10'], [0, 'أي وقت']]} /></Field>
@@ -549,6 +559,33 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
             <input key={k} placeholder={l} value={cover[k]} onChange={e => setCover(c => ({ ...c, [k]: e.target.value }))} />)}
         </div>
       </details>
+      </>}
+      {step === 3 && <>
+        <h2>راجع معايا قبل ما أنفّذ</h2>
+        <p dir="auto"><strong>{o.topic}</strong></p>
+        <p>{o.pages} صفحة مستهدفة · {o.language === 'Arabic' ? 'العربية' : 'English'} · {o.sourceMode === 'none' ? 'بدون مراجع' : o.citationStyle}</p>
+        {conversation.map(item => <p key={item.id} className={item.role === 'assistant' ? 'guided-summary' : 'cover-box'} dir="auto" style={{ whiteSpace: 'pre-wrap' }}>{item.content}</p>)}
+        {briefBusy && <p role="status">براجع العنوان والتعليمات والإعدادات…</p>}
+        {briefError && <p role="alert">{briefError}</p>}
+        {!briefReply && !briefBusy && <button type="button" className="ghost" onClick={() => void requestBrief(true)}>أعد مراجعة المطلوب</button>}
+        {briefReply && <>
+          <label>عايز تعدّل إيه؟<textarea rows={3} value={message} maxLength={4000} onChange={e => setMessage(e.target.value)} /></label>
+          <button type="button" className="ghost" disabled={!message.trim() || briefBusy || intake.length >= 8} onClick={() => void requestBrief()}>ابعت التعديل للشات</button>
+          <p>أقترح صورة مرتبطة بموضوع البحث للغلاف، وصور توضيحية للأجزاء اللي محتاجاها. ارجع للمرفقات عشان تضيف صور داخل البحث.</p>
+          <label className="upload-btn guided-upload">ارفع صورة الغلاف<input type="file" accept="image/jpeg,image/png,image/webp" disabled={coverBusy} onChange={async e => {
+            const file = e.currentTarget.files?.[0];
+            if (!file) return;
+            setCoverBusy(true); setPhotoError('');
+            try {
+              if (file.size > 5_000_000) throw new Error('اختار صورة للغلاف بحجم لحد ٥ ميجا.');
+              setCoverImage(await toJpeg(file));
+            } catch (e) { setPhotoError((e as Error).message); }
+            finally { setCoverBusy(false); }
+          }} /></label>
+          {photoError && <p role="alert">{photoError}</p>}
+          {coverImage && <><img className="guided-photo" src={coverImage} alt="معاينة الغلاف" /><button type="button" className="ghost" onClick={() => setCoverImage(undefined)}>إزالة صورة الغلاف</button></>}
+          <button type="button" className="ghost" onClick={() => setStep(1)}>ارجع للتعليمات والصور</button>
+        </>}
       </>}
     </FormShell>
   );
@@ -709,7 +746,7 @@ function DeckForm({ back, start, research, originId }: { originId?: string; back
 /* ═════════════════════════ Workspace ═════════════════════════ */
 
 function Workspace({ p, back, send, busy, stop, toDeck, act }: { p: V6Project; back: () => void; send: (t: string, selected: number | null, attachments: ReadResult[]) => void; busy: boolean; stop: () => void; toDeck: () => void; act: (job: (ctx: Ctx) => Promise<void>) => void }) {
-  const [tab, setTab] = useState<'file' | 'chat'>('file');
+  const [tab, setTab] = useState<'file' | 'chat'>(() => p.kind === 'research' && p.status === 'working' ? 'chat' : 'file');
   const [sheet, setSheet] = useState<'' | 'style' | 'text' | 'image'>('');
   useEffect(() => {
     const on = (e: Event) => { setSelected((e as CustomEvent).detail); setSheet('image'); };
@@ -792,9 +829,10 @@ function Workspace({ p, back, send, busy, stop, toDeck, act }: { p: V6Project; b
       <div className={'ws-body tab-' + tab}>
         <section className="pane file-pane">
           {deck ? <DeckPreview p={p} selected={selected} select={setSelected} /> : <DocPreview p={p} selected={selected} select={setSelected} />}
+          {!deck && p.status === 'ready' && <button className="ghost wide" onClick={() => { setTab('chat'); setUnread(0); }}>ارجع للشات لتعديل البحث أو شرحه</button>}
           {!deck && p.status === 'ready' && <button className="ghost wide" onClick={toDeck}>🎞️ اعمل من البحث ده عرض PowerPoint</button>}
         </section>
-        <section className="pane chat-pane"><Chat p={p} /></section>
+        <section className="pane chat-pane"><Chat p={p} />{!deck && p.status === 'ready' && <button className="ghost wide" onClick={() => setTab('file')}>افتح معاينة البحث والمخرجات</button>}</section>
       </div>
       <Composer busy={busy} deck={deck} selected={selected} clear={() => setSelected(null)} submit={submit} />
     </div>
@@ -870,7 +908,7 @@ function DocPreview({ p, selected, select }: { p: V6Project; selected: number | 
                 const tail = cited('', x.sourceIds, used, style).trim();
                 return <div key={k}>{ps.map((part, j) => {
                   const t = j === ps.length - 1 && tail ? ' ' + tail : '';
-                  return part.list ? <ul key={j} className="bl">{part.lines.map((l, m) => <li key={m}>{l}{m === part.lines.length - 1 ? t : ''}</li>)}</ul> : <p key={j}>{part.lines.join(' ')}{t}</p>;
+                  return part.heading ? <h3 key={j}>{part.lines[0]}</h3> : part.list ? <ul key={j} className="bl">{part.lines.map((l, m) => <li key={m}>{l}{m === part.lines.length - 1 ? t : ''}</li>)}</ul> : <p key={j}>{part.lines.join(' ')}{t}</p>;
                 })}</div>;
               })}
               {s.tables.map((t, k) => (
@@ -1148,7 +1186,7 @@ function DocStyleSheet({ p, close, act }: { p: V6Project; close: () => void; act
       <h4>رقم الصفحة</h4>
       <Chips value={fm.pageNumber} onChange={v => set('pageNumber', v)} options={[['end', 'في الطرف'], ['center', 'في النص'], ['start', 'الطرف التاني'], ['none', 'من غير']]} />
       <h4>نظام المراجع</h4>
-      <Chips value={cs} onChange={v => setCs(v)} options={[['APA', 'APA 7'], ['Vancouver', 'Vancouver'], ['Harvard', 'Harvard']]} />
+      <Chips value={cs} onChange={v => setCs(v)} options={[['APA', 'APA 7', 'اسم المؤلف والسنة جنب الفقرة، مثل (Smith, 2024).'], ['Vancouver', 'Vancouver', 'رقم جنب الفقرة، مثل [1]، بنفس ترتيب ظهور المراجع.'], ['Harvard', 'Harvard', 'اسم المؤلف والسنة جنب الفقرة، وقائمة مراجع بصيغة Harvard.']]} />
       <label className="toggle small"><input type="checkbox" checked={fm.toc} onChange={e => set('toc', e.target.checked)} /> صفحة الفهرس</label>
       <label className="toggle small"><input type="checkbox" checked={fm.abstract} onChange={e => set('abstract', e.target.checked)} /> الـ Abstract (لو موجود)</label>
       <h4>نص الهيدر أعلى الصفحات</h4>

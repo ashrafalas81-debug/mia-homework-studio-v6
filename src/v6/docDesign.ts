@@ -46,16 +46,20 @@ export function sectionLabel(n: number, f: DocFormat, rtl: boolean) {
 }
 
 /** Splits a paragraph into prose and bullet lists ("- " or "• " lines). */
-export function parts(text: string): { list: boolean; lines: string[] }[] {
-  const out: { list: boolean; lines: string[] }[] = [];
+export function parts(text: string): { list: boolean; lines: string[]; heading?: boolean }[] {
+  const out: { list: boolean; lines: string[]; heading?: boolean }[] = [];
   for (const raw of text.split('\n')) {
     const line = raw.trim();
     if (!line) continue;
+    if (/^#{2,4}\s+/.test(line)) {
+      out.push({ list: false, heading: true, lines: [line.replace(/^#{2,4}\s+/, '')] });
+      continue;
+    }
     const isItem = /^([-•*]|\d+[.)])\s+/.test(line);
     const clean = isItem ? line.replace(/^([-•*]|\d+[.)])\s+/, '') : line;
     const last = out[out.length - 1];
     if (last && last.list === isItem && isItem) last.lines.push(clean);
-    else if (last && !isItem && !last.list) last.lines.push(clean);
+    else if (last && !last.heading && !isItem && !last.list) last.lines.push(clean);
     else out.push({ list: isItem, lines: [clean] });
   }
   return out;
@@ -91,7 +95,8 @@ function css(t: T, k: Params, rtl: boolean) {
 .mp *{box-sizing:border-box}
 .mp .content{position:absolute;top:${M.top}px;left:${M.side}px;width:${CW}px;height:${CH}px;overflow:hidden}
 .mp .hdr{position:absolute;top:40px;left:${M.side}px;right:${M.side}px;display:flex;justify-content:space-between;gap:24px;font-size:10.5px;font-weight:700;letter-spacing:.4px;color:var(--muted);padding-bottom:10px;border-bottom:1px solid #0000001a}
-.mp .hdr span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:470px}
+.mp .hdr span:first-child{max-width:470px;min-width:0;overflow-wrap:anywhere}
+.mp .subhead{font-size:16px;color:var(--a);margin:12px 0 6px}
 .mp .ftr{position:absolute;bottom:36px;left:${M.side}px;right:${M.side}px;display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:var(--muted);font-weight:600}
 .mp .ftr .brand{display:flex;gap:7px;align-items:center}
 .mp .ftr .brand b{background:var(--a);color:#fff;border-radius:5px;padding:1px 6px;font-family:var(--h);font-size:9.5px}
@@ -190,7 +195,8 @@ function blocks(p: V6Project, used: Source[], t: T, rtl: boolean, f: DocFormat):
       const tail = cited('', x.sourceIds, used, style).trim();
       ps.forEach((part, k) => {
         const last = k === ps.length - 1;
-        if (part.list) list.push({ kind: 'html', html: `<ul class="bl">${part.lines.map((l, j) => `<li>${esc(l)}${last && j === part.lines.length - 1 && tail ? ' ' + esc(tail) : ''}</li>`).join('')}</ul>` });
+        if (part.heading) list.push({ kind: 'html', html: `<h3 class="subhead">${esc(part.lines[0])}</h3>` });
+        else if (part.list) list.push({ kind: 'html', html: `<ul class="bl">${part.lines.map((l, j) => `<li>${esc(l)}${last && j === part.lines.length - 1 && tail ? ' ' + esc(tail) : ''}</li>`).join('')}</ul>` });
         else list.push({ kind: 'p', text: part.lines.join(' ') + (last && tail ? ' ' + tail : '') });
       });
     });

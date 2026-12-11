@@ -92,10 +92,12 @@ async function writeSection(ctx: Ctx, i: number, given: Source[], instruction?: 
 }
 
 export async function runResearch(ctx: Ctx) {
-  const o = ctx.get().ro!;
+  const existing = ctx.get();
+  if (existing.outline?.length && existing.sections) return completeResearch(ctx);
+  const o = existing.ro!;
   ctx.progress('بخطط هيكل البحث…');
   const plan = await post('research/plan', o, ctx.signal);
-  ctx.update(p => { p.title = plan.title; p.outline = plan.sections; p.queries = plan.queries; p.sections = plan.sections.map(() => null); p.citationReview = {}; p.sources = []; });
+  ctx.update(p => { p.title = o.topic.trim(); p.outline = plan.sections; p.queries = plan.queries; p.sections = plan.sections.map(() => null); p.citationReview = {}; p.sources = []; });
   ctx.say(`خطة البحث جاهزة: **${plan.sections.length} أجزاء** بحوالي **${plan.totalWords} كلمة** عشان يطلع ${o.pages} صفحة.`, 'progress');
 
   await completeResearch(ctx);
@@ -490,8 +492,16 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
     ctx.progress('');
     return ctx.say(changes.join('\n'), 'success', fileButtons);
   }
+  const terms = message.toLowerCase().match(/[\p{L}]{3,}/gu) || [];
+  const excerpts = deck ? undefined : (p.sections || []).flatMap((section, i) => {
+    if (!section) return [];
+    const text = section.paragraphs.map(paragraph => paragraph.text).join(' ');
+    const target = (section.heading + ' ' + text).toLowerCase();
+    const score = (i === selected ? 50 : 0) + terms.filter(term => target.includes(term)).length;
+    return [{ heading: section.heading.slice(0, 200), text: text.slice(0, 1500), score }];
+  }).sort((a, b) => b.score - a.score).slice(0, 8).map(({ heading, text }) => ({ heading, text }));
   const plan = await post('edit/understand', {
-    message, kind: p.kind, items, history, selected: selected === null ? null : selected + 1, state,
+    message, kind: p.kind, items, history, excerpts, selected: selected === null ? null : selected + 1, state,
     files: filesFor(p), attachments: attachments.map(a => ({ name: a.name, text: a.text })), ...(image ? { image } : {}),
   }, ctx.signal);
   if (plan.action === 'answer') { ctx.progress(''); return ctx.say(plan.reply); }
@@ -500,7 +510,19 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
   if (plan.action === 'pick_image') {
     ctx.progress('');
     const t = Math.max(0, Math.min(items.length - 1, (plan.targets[0] || (selected ?? 0) + 1) - 1));
-    if (image) { placeImage(ctx, [t], image); return; }
+    if (image && deck) { placeImage(ctx, [t], image); return; }
+    if (image && p.sections?.[t]) {
+      const bitmap = await createImageBitmap(await (await fetch(image)).blob());
+      const { width, height } = bitmap;
+      bitmap.close();
+      ctx.signal.throwIfAborted();
+      snapshot(ctx, 'إضافة صورة للبحث');
+      ctx.update(q => {
+        const section = q.sections?.[t];
+        if (section) q.sections![t] = Object.assign({}, section, { figure: { data: image, caption: '', credit: '', width, height } });
+      });
+      return ctx.say('أضفت الصورة في قسم ' + items[t] + '.', 'success', ['premium_pdf', 'word']);
+    }
     return ctx.say(`${plan.reply || 'اختار الصورة اللي تعجبك:'}\nدوس على الزرار، هتلاقي صور مرخّصة للموضوع، أو ارفع صورة من موبايلك.`, 'success', ['pick_image:' + t]);
   }
   if (plan.action !== 'restyle') ctx.say(plan.reply);

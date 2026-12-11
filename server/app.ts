@@ -15,7 +15,7 @@ const limits = new Map<string, { at: number; n: number }>();
 app.use(
   '/api/*',
   (c, next) => bodyLimit({
-    maxSize: c.req.path === '/api/convert/pptx' ? 15 * 1024 * 1024 : 2100000,
+    maxSize: c.req.path === '/api/convert/pptx' ? 15 * 1024 * 1024 : c.req.path === '/api/v6/research/transcribe' ? 3_850_000 : 2_100_000,
     onError: (c) => c.json({ message: 'Request too large. Select relevant text.' }, 413),
   })(c, next)
 );

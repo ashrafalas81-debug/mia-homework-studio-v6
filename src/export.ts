@@ -92,7 +92,7 @@ export async function word(p: Project, academic?: { accent: string; label: strin
     s.paragraphs.forEach((x) =>
       cited(x.text, x.sourceIds, source, p.settings.citationStyle)
         .split('\n')
-        .forEach((t) => children.push(paragraph(t)))
+        .forEach(t => children.push(/^#{2,4}\s+/.test(t) ? paragraph(t.replace(/^#{2,4}\s+/, ''), HeadingLevel.HEADING_2) : paragraph(t)))
     );
     for (const t of s.tables) {
       children.push(paragraph(cited(t.title, t.sourceIds, source, p.settings.citationStyle), HeadingLevel.HEADING_2));
