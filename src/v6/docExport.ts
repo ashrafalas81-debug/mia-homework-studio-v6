@@ -35,5 +35,5 @@ export async function researchWord(p: V6Project) {
     : p.ro?.assignment ? (rtl ? 'تكليف دراسي' : 'Assignment') : (rtl ? 'بحث أكاديمي' : 'Research Paper');
   const line = { auto: 320, '1.15': 276, '1.5': 360, '2': 480 }[p.docFormat?.lineSpacing || 'auto'];
   const margin = { narrow: 850, normal: 1134, wide: 1474 }[p.docFormat?.margins || 'normal'];
-  return word(toLegacy(p), { accent: theme.accent.slice(1), label, line, margin });
+  return word(toLegacy(p), { accent: theme.accent.slice(1), label, line, margin, coverImage: p.coverImage, referencesPage: p.docFormat?.referencesPage });
 }

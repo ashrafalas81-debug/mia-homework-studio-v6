@@ -10,7 +10,7 @@ import { researchPdf, researchWord } from './v6/docExport';
 import { applyStyle, handleMessage, redraw, referenceList, runDeck, runResearch, themeOf, wordsIn, type Ctx } from './v6/engine';
 import { DEFAULT_STYLE, FONT_PAIRS, PALETTES, blankSlide, type SlideData } from './v6/templates';
 import { projectReferences, researchReview } from './v6/researchReview';
-import { readFile, type ReadResult } from './v6/readFile';
+import { readFile, toJpeg, type ReadResult } from './v6/readFile';
 import { exportFile, FILE_LABELS } from './v6/exportFile';
 import { ImagePicker, type PickedImage } from './v6/ImagePicker';
 import { curatedVisuals, planetNames, planetPortrait } from './v6/curatedVisuals';
@@ -422,8 +422,8 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
   const [review, setReview] = useState<{ key: string; text: string }>();
   const brief = review?.key === sourceKey ? review.text : extracted;
   const requestBrief = async () => {
-    if (!message.trim() || message.length > 4000 || intake.length >= 8 || briefBusy || u.busy) return;
-    const next = [...intake, message.trim()];
+    if ((!message.trim() && !brief.trim()) || message.length > 4000 || intake.length >= 8 || briefBusy || u.busy) return;
+    const next = [...intake, message.trim() || 'استخرج المطلوب للتسليم من الملف المرفق.'];
     setBriefBusy(true); setBriefError('');
     try {
       const result = await api('v6/research/brief', { messages: next, document: brief });
@@ -478,6 +478,7 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
       <Field label={lab ? 'اسم التجربة / الموضوع' : 'موضوع البحث'} hint="اكتبه بالعربي أو الإنجليزي">
         <textarea rows={2} value={o.topic} onChange={e => set('topic', e.target.value)} placeholder={lab ? 'مثال: Effect of exercise on heart rate' : 'مثال: Rotator cuff tendinopathy: assessment and rehabilitation'} autoFocus />
       </Field>
+      {!lab && <Upload u={u} label="ارفع ملف المطلوب أو تعليمات الدكتور" />}
       {lab && <Field label="نتايج التجربة بتاعتك" hint="الأرقام والملاحظات اللي سجلتها — مش هنألف أي قياس">
         <textarea rows={4} value={o.labData} onChange={e => set('labData', e.target.value)} placeholder="مثال: Resting HR 72 bpm, after 5 min jogging 128 bpm, after 2 min rest 96 bpm…" />
       </Field>}
@@ -504,7 +505,7 @@ function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kin
       </Field>}
       {!lab && <details className="cover-box"><summary>ناقش المطلوب في الشات</summary>
         <textarea aria-label="رسالتك" rows={3} maxLength={4000} value={message} onChange={e => setMessage(e.target.value)} />
-        <button type="button" className="ghost" disabled={!message.trim() || briefBusy || u.busy || intake.length >= 8} onClick={() => void requestBrief()}>ابعت للشات</button>
+        <button type="button" className="ghost" disabled={(!message.trim() && !brief.trim()) || briefBusy || u.busy || intake.length >= 8} onClick={() => void requestBrief()}>ابعت للشات</button>
         {briefError && <p role="alert">{briefError}</p>}
         {briefReply && <p role="status" dir="auto">{briefReply.summary} {briefReply.question}</p>}
       </details>}
@@ -1255,7 +1256,9 @@ function Composer({ busy, deck, selected, clear, submit }: { busy: boolean; deck
       const key = uid();
       setAtt(a => [...a, { key, name: f.name, text: '', warnings: [], busy: 'بقرا…' }]);
       try {
-        const r = await readFile(f, msg => setAtt(a => a.map(x => x.key === key ? { ...x, busy: msg } : x)));
+        const r: ReadResult = !deck && /^image\/(jpeg|png|webp)$/.test(f.type)
+          ? { name: f.name, text: '', image: await toJpeg(f), warnings: [] }
+          : await readFile(f, msg => setAtt(a => a.map(x => x.key === key ? { ...x, busy: msg } : x)));
         setAtt(a => a.map(x => x.key === key ? { ...r, key } : x));
       } catch (e) {
         setAtt(a => a.filter(x => x.key !== key));

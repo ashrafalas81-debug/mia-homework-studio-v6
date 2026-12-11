@@ -28,7 +28,7 @@ export function plain(p: Project) {
   ].join('\n\n');
 }
 
-export async function word(p: Project, academic?: { accent: string; label: string; line?: number; margin?: number }) {
+export async function word(p: Project, academic?: { accent: string; label: string; line?: number; margin?: number; coverImage?: string | null; referencesPage?: boolean }) {
   if (!p.doc) throw new Error('No document.');
   const {
     Document,
@@ -69,6 +69,21 @@ export async function word(p: Project, academic?: { accent: string; label: strin
     for (const [k, v] of Object.entries(p.cover))
       if (v && k !== 'enabled' && k !== 'university' && k !== 'faculty')
         children.push(paragraph((academic ? names[k] || k : k) + ': ' + v, undefined, !!academic));
+    const coverImage = academic?.coverImage?.match(/^data:image\/(jpeg|png|webp);base64,([a-z0-9+/=]+)$/i);
+    if (coverImage) {
+      const bitmap = await createImageBitmap(await (await fetch(academic!.coverImage!)).blob());
+      const canvas = document.createElement('canvas');
+      try {
+        const scale = Math.min(1, 510 / bitmap.width, 300 / bitmap.height);
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        const data = Uint8Array.from(atob(canvas.toDataURL('image/jpeg', 0.9).split(',')[1]), c => c.charCodeAt(0));
+        children.push(new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({
+          type: 'jpg', data, transformation: { width: canvas.width, height: canvas.height },
+        })] }));
+      } finally { bitmap.close(); }
+    }
     children.push(new Paragraph({ children: [new PageBreak()] }));
   }
   if (!academic || !p.cover.enabled) children.push(paragraph(p.doc.title, HeadingLevel.TITLE));
@@ -143,6 +158,7 @@ export async function word(p: Project, academic?: { accent: string; label: strin
     p.doc.limitations.forEach((s) => children.push(paragraph(s)));
   }
   if (source.length) {
+    if (academic?.referencesPage) children.push(new Paragraph({ children: [new PageBreak()] }));
     children.push(paragraph(rtl ? 'المراجع' : 'References', HeadingLevel.HEADING_1));
     source.forEach((s, i) =>
       children.push(

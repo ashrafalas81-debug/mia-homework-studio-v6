@@ -74,6 +74,7 @@ export type V6Project = {
   docStyle?: import('./docDesign').DocStyle;
   docFormat?: import('./docDesign').DocFormat;
   lastError?: string;
+  coverImage?: string | null;
   coverStyle?: { nameScale: number; titleScale: number };
   /** University / faculty logo the student uploaded (data URL). */
   logo?: string;

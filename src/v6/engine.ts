@@ -370,7 +370,7 @@ export async function applyStyle(ctx: Ctx, fn: (p: V6Project) => void, label = '
 
 export function snapshot(ctx: Ctx, label: string) {
   ctx.update(p => {
-    p.history = [...(p.history || []).slice(-14), { label, sections: p.sections ? structuredClone(p.sections) : undefined, slides: p.slides ? structuredClone(p.slides) : undefined, style: p.style ? { ...p.style } : undefined, coverInfo: p.coverInfo ? { ...p.coverInfo } : undefined, extra: structuredClone({ docFormat: p.docFormat, docStyle: p.docStyle, cover: p.cover, coverStyle: p.coverStyle, logo: p.logo, title: p.title, ro: p.ro }) }];
+    p.history = [...(p.history || []).slice(-14), { label, sections: p.sections ? structuredClone(p.sections) : undefined, slides: p.slides ? structuredClone(p.slides) : undefined, style: p.style ? { ...p.style } : undefined, coverInfo: p.coverInfo ? { ...p.coverInfo } : undefined, extra: structuredClone({ docFormat: p.docFormat, docStyle: p.docStyle, cover: p.cover, coverStyle: p.coverStyle, coverImage: p.coverImage, logo: p.logo, title: p.title, ro: p.ro }) }];
   });
 }
 
@@ -461,6 +461,35 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
   const state = { status: p.status, progress: p.progress.slice(0, 200), lastError: (p.lastError || '').slice(0, 400), done: finished, total };
   const edit = { editRequest: message, editMaterials: attachments.map(({ name, text }) => ({ name, text })) };
   const image = attachments.find(a => a.image)?.image;
+  const coverRequested = /غلاف|كافر|\bcover\b/i.test(message);
+  const separateReferences = /مراجع|رفيرنس|ريفرنس|ريفيرنس|references/i.test(message) && /لوحد|منفصل|مستقل|separat|own page/i.test(message);
+  const bodyPictures = /ضيف.{0,25}(صور|صورة)|داخل البحث|جوه البحث|body images|add.{0,20}images/i.test(message);
+  const coverPhoto = coverRequested && /صور[هة]|الصو[ر]?ة|اشع[هة]|أشع[هة]|ملوش علاق|photo|image/i.test(message);
+  const replaceCover = coverRequested && (
+    (coverPhoto && /غي[ّ]?ر|بدل|بدّل|خل[ّ]?ي|حط|شيل|احذف|replace|change|use|remove/i.test(message)) ||
+    (!!image && /خل[ّ]?يها|خلي الصورة|use.{0,16}as|make.{0,16}cover/i.test(message))
+  );
+  if (!deck && (separateReferences || replaceCover)) {
+    const images = attachments.flatMap(file => file.image ? [file.image] : []);
+    snapshot(ctx, 'الغلاف والمراجع');
+    const changes = [];
+    if (replaceCover) {
+      ctx.update(q => { q.coverImage = images[0] ?? null; });
+      changes.push(images[0] ? 'الصورة المرفقة بقت غلاف البحث.' : 'استبدلت صورة الغلاف القديمة بغلاف بتصميم بسيط.');
+    }
+    if (separateReferences) {
+      ctx.update(q => { q.docFormat = { ...DEFAULT_FORMAT, ...q.docFormat, referencesPage: true }; });
+      changes.push(p.sources.length ? 'المراجع الموجودة هتبدأ في صفحة مستقلة في PDF وWord.' : 'ضبطت المراجع على صفحة مستقلة عند توفرها.');
+    }
+    const firstSection = p.sections?.findIndex(section => section && !/abstract|ملخص/i.test(section.heading)) ?? -1;
+    const fileButtons = ['premium_pdf', 'word'];
+    if (bodyPictures && firstSection >= 0) {
+      changes.push('لإضافة صورة مناسبة داخل البحث، اختارها من المكتبة أو ارفعها من جهازك.');
+      fileButtons.push('pick_image:' + firstSection);
+    }
+    ctx.progress('');
+    return ctx.say(changes.join('\n'), 'success', fileButtons);
+  }
   const plan = await post('edit/understand', {
     message, kind: p.kind, items, history, selected: selected === null ? null : selected + 1, state,
     files: filesFor(p), attachments: attachments.map(a => ({ name: a.name, text: a.text })), ...(image ? { image } : {}),

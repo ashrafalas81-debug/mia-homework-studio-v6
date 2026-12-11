@@ -24,6 +24,7 @@ export type DocFormat = {
   pageNumber: 'end' | 'center' | 'start' | 'none';
   toc: boolean;
   abstract: boolean;
+  referencesPage?: boolean;
   header: string;
   /** Free design layer written by the AI from the student's words (sanitised CSS scoped to .mp). */
   css?: string;
@@ -163,7 +164,7 @@ function diagram(d: NonNullable<AcademicSection['diagram']>, t: T) {
 /* ───────── blocks ───────── */
 
 type Block =
-  | { kind: 'sec'; html: string; sec: number }
+  | { kind: 'sec'; html: string; sec: number; newPage?: boolean }
   | { kind: 'p'; text: string }
   | { kind: 'html'; html: string; keep?: boolean }
   | { kind: 'ref'; html: string };
@@ -206,7 +207,7 @@ function blocks(p: V6Project, used: Source[], t: T, rtl: boolean, f: DocFormat):
   if (review.length) list.push({ kind: 'html', html: `<div class="abs">${review.map(message => `<p>${esc(message)}</p>`).join('')}</div>` });
   if (used.length) {
     tocNames.push(rtl ? 'المراجع' : 'References');
-    list.push({ kind: 'sec', sec: tocNames.length - 1, html: `<h2 class="rh">${rtl ? 'المراجع' : 'References'}</h2>` });
+    list.push({ kind: 'sec', sec: tocNames.length - 1, newPage: f.referencesPage, html: `<h2 class="rh">${rtl ? 'المراجع' : 'References'}</h2>` });
     const refs = used.map(s => ref(s, style));
     const ordered = style === 'Vancouver' ? refs.map((r, i) => ({ r, i })) : refs.map(r => ({ r, i: -1 })).sort((a, b) => a.r.localeCompare(b.r));
     ordered.forEach(({ r, i }) => list.push({ kind: 'ref', html: `<p class="ref">${i >= 0 ? `<b>${i + 1}.</b>` : ''}${esc(r)}</p>` }));
@@ -227,6 +228,7 @@ function paginate(list: Block[], host: HTMLElement): { pages: string[]; secPage:
   for (let bi = 0; bi < list.length; bi++) {
     const b = list[bi];
     if (b.kind === 'sec') {
+      if (b.newPage) newPage();
       // Keep a heading with at least ~4 lines of its text.
       const el = add(b.html);
       const probe = add(`<p>${'xxxxx '.repeat(Math.round(CW / 9))}</p>`); // ≈ 3 lines
@@ -357,8 +359,10 @@ export async function buildPremiumPdf(p: V6Project, st: DocStyle, onProgress: (t
   const front = L.f.toc ? 2 : 1;
   const total = L.pages.length + front;
   const label = L.rtl ? (p.kind === 'lab' ? 'تقرير معملي' : p.ro?.assignment ? 'تكليف دراسي' : 'بحث أكاديمي') : (p.kind === 'lab' ? 'Laboratory Report' : p.ro?.assignment ? 'Assignment' : 'Research Paper');
-  let image: string | null = null;
-  try { image = (await findImage(p.queries?.[0] || p.title))?.data || null; } catch { image = null; }
+  let image = p.coverImage ?? null;
+  if (p.coverImage === undefined) {
+    try { image = (await findImage(p.queries?.[0] || p.title))?.data || null; } catch { image = null; }
+  }
   const style = `${await fontCss({ headingFont: L.t.heading, bodyFont: L.t.body } as any, true)}\n${css(L.t, L.k, L.rtl)}
 ${L.f.css || ''}`;
   const htmlPages = [
@@ -387,7 +391,7 @@ export async function previewPages(p: V6Project, st: DocStyle, max = 4) {
   const label = p.ro?.assignment ? (L.rtl ? 'تكليف دراسي' : 'Assignment') : (L.rtl ? 'بحث أكاديمي' : 'Research Paper');
   const style = `${await fontCss({ headingFont: L.t.heading, bodyFont: L.t.body } as any, true)}\n${css(L.t, L.k, L.rtl)}
 ${L.f.css || ''}`;
-  const pages = [coverPage(p, L.t, L.rtl, null), ...(L.f.toc ? [chrome(tocPage(L.tocNames, L.secPage, front + 1, L.rtl, L.f), p.title, label, 2, total, L.t, L.f, footerText)] : []), ...L.pages.slice(0, Math.max(0, max - front)).map((inner, i) => chrome(inner, p.title, label, i + front + 1, total, L.t, L.f, footerText))];
+  const pages = [coverPage(p, L.t, L.rtl, p.coverImage ?? null), ...(L.f.toc ? [chrome(tocPage(L.tocNames, L.secPage, front + 1, L.rtl, L.f), p.title, label, 2, total, L.t, L.f, footerText)] : []), ...L.pages.slice(0, Math.max(0, max - front)).map((inner, i) => chrome(inner, p.title, label, i + front + 1, total, L.t, L.f, footerText))];
   return { total, images: await Promise.all(pages.map(h => rasterize(h, style, PW, PH, 0.6, '#ffffff', L.rtl ? 'rtl' : 'ltr', 'mp'))) };
 }
 
