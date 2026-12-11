@@ -61,6 +61,7 @@ export type V6Project = {
   // research / lab
   ro?: ResearchOptions;
   outline?: { heading: string; focus: string; words: number }[];
+  studentFigures?: Figure[];
   sections?: (AcademicSection | null)[];
   queries?: string[];
   citationReview?: Record<string, number>;

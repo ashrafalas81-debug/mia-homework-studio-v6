@@ -1,9 +1,9 @@
 import {DOC_THEMES, DEFAULT_FORMAT, coverPage, documentCss, pageFrame, paginateBlocks} from '../src/v6/docDesign';
-import {rasterize} from '../src/v6/slides';
+import {fontCss, rasterize} from '../src/v6/slides';
 import {jsPDF} from 'jspdf';
 import * as mammoth from 'mammoth';
 import JSZip from 'jszip';
-import fonts from './fonts.json';
+
 
 const esc=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 type Block=Parameters<typeof paginateBlocks>[0][number];
@@ -58,13 +58,13 @@ async function importBlocks(file:File|undefined,text:string){
   }
   return blocks;
 }
-export async function premium(file:File|undefined,text:string,title:string,theme:keyof typeof DOC_THEMES, student:string,report:(s:string)=>void,preview:HTMLElement){
+export async function premium(file:File|undefined,text:string,title:string,theme:keyof typeof DOC_THEMES, student:string,report:(s:string)=>void,preview?:HTMLElement, fonts?: { family: string; css: string }[], signal?: AbortSignal){
   const blocks=await importBlocks(file,text);
   if(blocks.some(b=>b.kind==='p'&&/\S{500,}/.test(b.text)))throw Error('النص فيه سلسلة طويلة جدًا بدون مسافات. قسّمها قبل التنسيق.');
   if(!blocks.length)throw Error('أضف محتوى للمستند.');
   const rtl=/[\u0600-\u06ff]/.test(title+blocks.slice(0,12).map(b=>'text' in b?b.text:b.html.replace(/<[^>]*>/g,'')).join(''));
   const t={...DOC_THEMES[theme]};if(rtl)t.heading=t.body='Cairo';
-  const selected=fonts.filter(f=>[t.heading,t.body,'Cairo'].includes(f.family)).map(f=>f.css).join('\n');
+  const selected=fonts ? fonts.filter(f=>[t.heading,t.body,'Cairo'].includes(f.family)).map(f=>f.css).join('\n') : await fontCss({ headingFont: t.heading, bodyFont: t.body } as Parameters<typeof fontCss>[0], true);
   const css=selected+documentCss(t,{fs:18,lh:1.6,ps:14},rtl)+'.mp p,.mp td{overflow-wrap:anywhere}.mp table{margin-bottom:1px}.mp img{vertical-align:middle}';
   const host=document.createElement('div');host.className='mp';host.dir=rtl?'rtl':'ltr';host.style.cssText='position:fixed;left:-20000px;visibility:hidden';host.innerHTML='<style>'+css+'</style><div class="content"></div>';document.body.append(host);
   try{
@@ -78,10 +78,11 @@ export async function premium(file:File|undefined,text:string,title:string,theme
     const pages=[coverPage(project,t,rtl,null).replace(rtl?'بحث أكاديمي':'Academic Research Paper',rtl?'مستند دراسي':'Study document'),...layout.pages.map((page,i)=>pageFrame(page,title,'My Homework',i+2,total,t,DEFAULT_FORMAT,student))];
     const pdf=new jsPDF({unit:'mm',format:'a4',compress:true});pdf.setProperties({title});
     for(let i=0;i<pages.length;i++){
+      signal?.throwIfAborted();
       report('تصميم صفحة '+(i+1)+' من '+total);
       const image=await rasterize(pages[i],css,794,1123,1.75,'#fff',rtl?'rtl':'ltr','mp');
       if(i)pdf.addPage();pdf.addImage(image,'JPEG',0,0,210,297,undefined,'FAST');
-      if(i<3){const thumbnail=new Image();thumbnail.src=image;thumbnail.alt='صفحة '+(i+1);thumbnail.className='thumb';preview.append(thumbnail);}
+      if(preview&&i<3){const thumbnail=new Image();thumbnail.src=image;thumbnail.alt='صفحة '+(i+1);thumbnail.className='thumb';preview.append(thumbnail);}
     }
     return pdf.output('blob');
   }finally{host.remove();}

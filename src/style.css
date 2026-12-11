@@ -397,3 +397,26 @@ textarea{resize:vertical}
 @media(max-width:850px){.studio-tools-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:530px){.studio-home{padding-top:14px}.studio-top{margin-bottom:14px}.studio-hero{min-height:190px;margin-bottom:13px;border-radius:20px}.studio-hero-copy{max-width:92%}.studio-art{opacity:.21;left:-28px;width:145px;scale:.75}.studio-tools-grid{grid-template-columns:1fr;gap:8px}.studio-tool{min-height:76px;padding:11px 13px}.studio-tool strong{font-size:16px}.studio-signature{margin-top:14px}}
 @media(prefers-reduced-motion:reduce){.studio-tool{transition:none}.studio-tool:hover{transform:none}}
+
+.guided-steps{list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:0;margin:0 0 18px}
+.guided-steps li{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;text-align:center;border-radius:12px;padding:9px 4px;background:#edf1f8;color:#41546c;font-size:.85rem}
+.guided-steps li[aria-current=step]{background:#162f50;color:#fff}
+.guided-steps b{border-radius:50%;display:grid;place-items:center;min-width:22px;height:22px;background:#ffffff26}
+.guided-panel{max-width:760px;margin:0 auto;border-top:4px solid #177e78}
+.review-page .guided-panel{border-top-color:#6550a5}
+.guided-panel fieldset{min-width:0;display:grid;gap:12px}
+.guided-panel legend{font-weight:800;padding:0 0 8px}
+.guided-panel .primary{margin-top:12px}
+.guided-panel .convert-option{text-align:start;color:inherit}
+.guided-panel .convert-option[aria-pressed=true]{background:#e3f5f1;border-color:#198477}
+.guided-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:12px;background:#eaf1fa;overflow-wrap:anywhere}
+.guided-summary button{background:#fff;color:#163759;border:1px solid #c1d3e8;border-radius:8px;padding:5px 10px;font-weight:700}
+.guided-upload{width:fit-content;max-width:100%;margin-block:8px}
+.guided-photo{width:100%;height:120px;object-fit:contain;display:block}
+.review-results{padding-inline-start:22px}
+.review-results li{padding:12px 0;border-bottom:1px solid #e0e8f2;overflow-wrap:anywhere}
+.review-status{display:inline-block;margin-inline-start:8px;border-radius:20px;padding:2px 9px;font-size:.8rem;background:#fff0d1;color:#744218}
+.review-status.met{background:#daefe6;color:#175539}
+.review-status.uncertain{background:#eae5f8;color:#4e327b}
+.form-page .guided-submit{position:static;inset:auto;background:none;box-shadow:none;padding-inline:0}
+.form-page .guided-steps{margin-top:12px}

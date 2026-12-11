@@ -1,3 +1,4 @@
+import { Steps } from './ui/Steps';
 import { HOMEWORK_LIMITS } from '../shared/v6Limits';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import type { AcademicSection } from '../shared/model';
@@ -17,7 +18,7 @@ import { AssignmentReview } from './v6/AssignmentReview';
 import { visualPlan } from './v6/visualPlan';
 import { DEFAULT_DOC_STYLE, DEFAULT_FORMAT, DOC_THEMES, parts, sectionLabel, type DocFormat, type DocStyle, type DocTheme } from './v6/docDesign';
 import { exportDeckPdf, exportPptx, slideDocument, W, H } from './v6/slides';
-import type { DeckOptions, Kind, Msg, ResearchOptions, V6Project } from './v6/types';
+import type { DeckOptions, Figure, Kind, Msg, ResearchOptions, V6Project } from './v6/types';
 
 import { readView, viewPath, type View } from './routes';
 
@@ -170,7 +171,7 @@ export default function App() {
       </main>}
       {view.name === 'form' && (view.kind === 'deck'
         ? <DeckForm originId={deckOrigin} back={() => setView({ name: 'home' })} research={[...store.map.values()].filter(p => p.kind !== 'deck' && p.sections?.some(Boolean))} start={start} />
-        : <>{view.kind === 'research' && <div className="research-review-link"><a href="/review" onClick={event => follow(event, () => go('/review'))}>عندك مسودة جاهزة؟ راجعها قبل التسليم</a></div>}<ResearchForm key={view.kind} kind={view.kind} back={() => setView({ name: 'home' })} start={start} /></>)}
+        : <ResearchForm key={view.kind} kind={view.kind} back={() => go(view.kind === 'lab' ? '/research' : '/')} openLab={() => go('/lab-report')} start={start} />)}
       {project && <Workspace key={project.id} p={project} back={() => setView({ name: 'home' })}
         busy={project.status === 'working'}
         stop={() => jobs.current.get(project.id)?.abort()}
@@ -215,10 +216,8 @@ async function readBackup(f: File): Promise<V6Project[]> {
 const TOOL_CARDS = [
   { path: '/research', mark: '▤', color: 'teal', title: 'بحث أو Assignment', desc: 'ابدأ من تعليمات الدكتور وجهّز مستندك للتسليم.' },
   { path: '/powerpoint', mark: '▶', color: 'violet', title: 'عرض PowerPoint', desc: 'حوّل موضوع أو بحث إلى عرض يصل إلى ٥٠ شريحة.' },
-  { path: '/lab-report', mark: '⚗', color: 'amber', title: 'تقرير معمل', desc: 'رتّب القياسات والنتائج في تقرير من بياناتك.' },
   { path: '/review', mark: '✓', color: 'rose', title: 'راجع شغلي', desc: 'راجع مسودتك شرط بشرط وشوف الدليل وإيه اللي ناقص.' },
   { path: '/convert', mark: '⇄', color: 'blue', title: 'تحويل الملفات', desc: 'حوّل بين PDF وWord وPowerPoint.' },
-  { path: '/generate', mark: '＋', color: 'green', title: 'إنشاء PDF أو Word', desc: 'جهّز مستند من نص أو ملف موجود.' },
 ] as const;
 
 function Home({ go }: { go: (route: string) => void }) {
@@ -357,7 +356,7 @@ function FormShell({ title, icon, back, children, submit, disabled, cta }: { tit
       <header className="bar"><button className="back" onClick={back}>→ رجوع</button><h1>{icon} {title}</h1></header>
       <form onSubmit={e => { e.preventDefault(); if (!disabled) submit(); }}>
         {children}
-        <div className="submit-bar"><button className="primary big" disabled={disabled}>{cta}</button></div>
+        <div className="submit-bar guided-submit"><button className="primary big" disabled={disabled}>{cta}</button></div>
       </form>
     </main>
   );
@@ -371,7 +370,7 @@ function newProject(kind: Kind, title: string): V6Project {
 
 /* ═════════════════════════ Research / Lab form ═════════════════════════ */
 
-function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: () => void; start: (p: V6Project) => void }) {
+function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kind: 'research' | 'lab'; back: () => void; start: (p: V6Project) => void }) {
   const lab = kind === 'lab';
   const [o, setO] = useState<ResearchOptions>({
     path: kind, topic: '', sourceMode: 'scientific', pages: lab ? 6 : 8, language: 'English', level: 'Undergraduate (years 3–5)',
@@ -382,7 +381,36 @@ function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: (
   const [briefReply, setBriefReply] = useState<{ summary: string; question: string }>();
   const [briefError, setBriefError] = useState('');
   const [briefBusy, setBriefBusy] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
+  const [step, setStep] = useState(0);
+  const [photos, setPhotos] = useState<Figure[]>([]);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  async function addPhotos(files: File[]) {
+    if (!files.length) return;
+    if (photos.length + files.length > 3 || files.some(file => !/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 1_500_000)) {
+      setPhotoError('اختار لحد ٣ صور JPG أو PNG أو WebP، كل صورة لحد ١٫٥ ميجا.');
+      return;
+    }
+    setPhotoBusy(true); setPhotoError('');
+    try {
+      const added = await Promise.all(files.map(async file => {
+        const image = await createImageBitmap(file);
+        const canvas = document.createElement('canvas');
+        try {
+          const scale = Math.min(1, 1400 / Math.max(image.width, image.height));
+          canvas.width = Math.max(1, Math.round(image.width * scale));
+          canvas.height = Math.max(1, Math.round(image.height * scale));
+          const context = canvas.getContext('2d')!;
+          context.fillStyle = '#fff';
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+          return { data: canvas.toDataURL('image/jpeg', 0.88), caption: file.name.replace(/\.[^.]+$/, '').slice(0, 150), credit: '', width: canvas.width, height: canvas.height };
+        } finally { image.close(); }
+      }));
+      setPhotos(old => [...old, ...added]);
+    } catch { setPhotoError('في صورة مقدرناش نفتحها. جرّب ملف صورة تاني.'); }
+    finally { setPhotoBusy(false); }
+  }
   const [cover, setCover] = useState({ ...blankCover });
   const [reviewed, setReviewed] = useState<string>();
   const [headings, setHeadings] = useState('');
@@ -402,7 +430,7 @@ function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: (
       setIntake(next); setMessage('');
       setBriefReply(result);
       setO(old => ({
-        ...old, topic: result.topic ?? old.topic, pages: result.pages ?? old.pages,
+        ...old, instructions: next.join('\n\n'), topic: result.topic ?? old.topic, pages: result.pages ?? old.pages,
         language: result.language ?? old.language, assignment: result.assignment ?? old.assignment,
         citationStyle: result.citationStyle ?? old.citationStyle, sourceMode: result.sourceMode ?? old.sourceMode,
         conclusionPoints: result.conclusionPoints ?? old.conclusionPoints,
@@ -411,28 +439,6 @@ function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: (
     } catch (error) { setBriefError((error as Error).message); }
     finally { setBriefBusy(false); }
   };
-
-  if (!lab && !confirmed) return (
-    <FormShell title="بحث علمي أو Assignment" icon="📚" back={back} submit={requestBrief}
-      disabled={!message.trim() || message.length > 4000 || intake.length >= 8 || briefBusy || u.busy}
-      cta={briefBusy ? 'براجع المطلوب…' : 'ابعت للشات'}>
-      <Field label="احكيلي الدكتور طالب إيه">
-        <textarea rows={4} dir="auto" maxLength={4000} value={message} onChange={event => setMessage(event.target.value)}
-          placeholder="مثال: Assignment بالإنجليزي ٨ صفحات، جدول مقارنة، وآخر الخاتمة ٣ نقاط." />
-      </Field>
-      <Upload u={u} label="ارفع تعليمات الدكتور" />
-      {briefError && <p role="alert">{briefError}</p>}
-      {briefReply && <div className="cover-box" aria-live="polite">
-        <strong>المطلوب اللي فهمته</strong>
-        <p dir="auto">{briefReply.summary}</p>
-        {briefReply.question && <p dir="auto">{briefReply.question}</p>}
-      </div>}
-      <button type="button" className="ghost" disabled={briefBusy || u.busy} onClick={() => {
-        setO(old => ({ ...old, instructions: [...intake, message.trim()].filter(Boolean).join('\n\n') }));
-        setConfirmed(true);
-      }}>{briefReply ? 'راجع الاختيارات قبل التنفيذ' : 'ادخل المطلوب يدويًا'}</button>
-    </FormShell>
-  );
 
   const submit = () => {
     const instructions = [o.instructions, brief].filter(Boolean).join('\n\n');
@@ -449,11 +455,23 @@ function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: (
     const p = newProject(kind, o.topic);
     p.ro = { ...o, instructions, ...(requiredHeadings.length ? { requiredHeadings } : {}) };
     p.cover = cover;
+    if (photos.length) p.studentFigures = photos;
     p.messages = [{ id: uid(), role: 'user', at: now(), content: `${lab ? 'Lab report' : 'بحث'}: **${o.topic}**\n${o.pages} صفحة · ${o.language === 'Arabic' ? 'عربي' : 'English'} · ${o.sourceMode === 'none' ? 'بدون مراجع' : `${o.citationStyle} · ${o.minRefs}+ مرجع`}` }];
     start(p);
   };
   return (
-    <FormShell title={lab ? 'Lab Report' : 'بحث علمي أو Assignment'} icon={lab ? '🧪' : '📚'} back={back} submit={submit} disabled={o.topic.trim().length < 3 || u.busy || (hasReview && reviewed !== sourceKey)} cta={lab ? 'ابدأ التقرير ✨' : o.assignment ? 'ابدأ الـAssignment' : 'ابدأ البحث ✨'}>
+    <FormShell title={lab ? 'تقرير معمل' : 'بحث أو Assignment'} icon={lab ? '🧪' : '📚'} back={step > 0 ? () => setStep(step - 1) : back}
+      submit={step === 2 ? submit : () => {
+        if (step === 1 && message.trim()) setO(old => ({ ...old, instructions: [old.instructions, message.trim()].filter(Boolean).join('\n\n') }));
+        if (step === 1) setMessage('');
+        setStep(step + 1);
+      }}
+      disabled={o.topic.trim().length < 3 || (lab && !o.labData?.trim()) || u.busy || briefBusy || photoBusy || (step >= 1 && hasReview && reviewed !== sourceKey)}
+      cta={step < 2 ? 'التالي' : lab ? 'ابدأ التقرير' : o.assignment ? 'ابدأ الـAssignment' : 'ابدأ البحث'}>
+      <Steps titles={['المطلوب', 'المرفقات', 'المراجعة']} current={step} />
+      {step > 0 && <p className="guided-summary"><bdi>{o.topic}</bdi> <button type="button" onClick={() => setStep(0)}>تعديل</button></p>}
+      {step === 0 && <>
+      {!lab && <button type="button" className="ghost" onClick={openLab}>عندي تقرير معمل</button>}
       {!lab && <Field label="نوع التسليم">
         <Chips value={o.assignment ? 'assignment' : 'research'} onChange={v => setO(prev => ({ ...prev, assignment: v === 'assignment', extras: v === 'assignment' ? prev.extras.filter(extra => extra !== 'abstract') : prev.extras }))} options={[[ 'research', 'بحث علمي' ], [ 'assignment', 'Assignment' ]]} />
       </Field>}
@@ -463,6 +481,8 @@ function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: (
       {lab && <Field label="نتايج التجربة بتاعتك" hint="الأرقام والملاحظات اللي سجلتها — مش هنألف أي قياس">
         <textarea rows={4} value={o.labData} onChange={e => set('labData', e.target.value)} placeholder="مثال: Resting HR 72 bpm, after 5 min jogging 128 bpm, after 2 min rest 96 bpm…" />
       </Field>}
+      </>}
+      {step === 1 && <>
       <Field label="تعليمات الدكتور (اختياري)" hint="ارفع الملف أو صورة، أو اكتبها">
         <Upload u={u} label="ارفع ملف أو صورة" />
         <textarea rows={2} value={o.instructions} onChange={e => set('instructions', e.target.value)} placeholder="أي شروط معينة من الدكتور…" />
@@ -471,6 +491,27 @@ function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: (
         <textarea rows={7} dir="auto" value={brief} onChange={event => { setReview({ key: sourceKey, text: event.target.value }); setReviewed(undefined); }} />
         <label className="toggle"><input type="checkbox" checked={reviewed === sourceKey} onChange={event => setReviewed(event.target.checked ? sourceKey : undefined)} /> راجعت النص وهو المطلوب للتسليم</label>
       </Field>}
+      {!lab && <Field label="صور هتظهر جوّه البحث" hint="الصور بتتحط بالترتيب داخل أجزاء البحث، وتقدر تغيّر وصفها.">
+        <label className="upload-btn guided-upload">ارفع صور البحث<input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={photoBusy} onChange={e => {
+          void addPhotos(Array.from(e.currentTarget.files || [])); e.currentTarget.value = '';
+        }} /></label>
+        {photoError && <p role="alert">{photoError}</p>}
+        <div className="grid2">{photos.map((photo, i) => <div className="style-card" key={i}>
+          <img className="guided-photo" src={photo.data} alt={photo.caption} />
+          <input aria-label="وصف الصورة" maxLength={150} value={photo.caption} onChange={e => setPhotos(old => old.map((item, index) => index === i ? { ...item, caption: e.target.value } : item))} />
+          <button type="button" className="ghost" onClick={() => setPhotos(old => old.filter((_, index) => index !== i))}>إزالة الصورة</button>
+        </div>)}</div>
+      </Field>}
+      {!lab && <details className="cover-box"><summary>ناقش المطلوب في الشات</summary>
+        <textarea aria-label="رسالتك" rows={3} maxLength={4000} value={message} onChange={e => setMessage(e.target.value)} />
+        <button type="button" className="ghost" disabled={!message.trim() || briefBusy || u.busy || intake.length >= 8} onClick={() => void requestBrief()}>ابعت للشات</button>
+        {briefError && <p role="alert">{briefError}</p>}
+        {briefReply && <p role="status" dir="auto">{briefReply.summary} {briefReply.question}</p>}
+      </details>}
+      </>}
+      {step === 2 && <>
+      <h2>راجع إعدادات التسليم</h2>
+      <p className="guided-summary">{u.files.length} مرفق · {photos.length} صورة <button type="button" onClick={() => setStep(1)}>تعديل المرفقات</button></p>
       {!lab && <Field label="العناوين الإلزامية (اختياري)" hint="لو الدكتور محدد ترتيب للتسليم، اكتب كل عنوان في سطر بالترتيب المطلوب.">
         <textarea rows={3} dir="auto" value={headings} onChange={event => setHeadings(event.target.value)} />
       </Field>}
@@ -481,7 +522,7 @@ function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: (
         <Field label="عدد الصفحات" hint="شامل الغلاف والفهرس والمراجع"><Stepper value={o.pages} min={3} max={30} onChange={v => set('pages', v)} unit="صفحة" /></Field>
         <Field label="اللغة"><Chips value={o.language} onChange={v => set('language', v)} options={[['English', 'English'], ['Arabic', 'العربية']]} /></Field>
       </div>
-      <details className="cover-box" open={lab || undefined}>
+      <details className="cover-box">
         <summary>اختيارات إضافية</summary>
       <Field label="المستوى">
         <Chips value={o.level} onChange={v => set('level', v)} options={[['Undergraduate (years 1–2)', 'سنة أولى/تانية'], ['Undergraduate (years 3–5)', 'سنين متقدمة'], ['Internship / postgraduate', 'امتياز / دراسات عليا']]} />
@@ -507,6 +548,7 @@ function ResearchForm({ kind, back, start }: { kind: 'research' | 'lab'; back: (
             <input key={k} placeholder={l} value={cover[k]} onChange={e => setCover(c => ({ ...c, [k]: e.target.value }))} />)}
         </div>
       </details>
+      </>}
     </FormShell>
   );
 }
@@ -520,6 +562,7 @@ const STYLES: { v: DeckOptions['style']; name: string; colors: string[] }[] = [
 ];
 
 function DeckForm({ back, start, research, originId }: { originId?: string; back: () => void; start: (p: V6Project) => void; research: V6Project[] }) {
+  const [step, setStep] = useState(0);
   const [src, setSrc] = useState<'topic' | 'file' | 'text' | 'research'>(research.length ? 'research' : 'topic');
   const [rid, setRid] = useState(research.find(r => r.id === originId)?.id || research[0]?.id || '');
   const [text, setText] = useState('');
@@ -592,7 +635,9 @@ function DeckForm({ back, start, research, originId }: { originId?: string; back
     start(p);
   };
   return (<>
-    <FormShell title="عرض PowerPoint" icon="🎞️" back={back} submit={submit} disabled={!ready || imageBusy} cta="صمّم العرض ✨">
+    <FormShell title="عرض PowerPoint" icon="🎞️" back={step > 0 ? () => setStep(step - 1) : back} submit={step === 2 ? submit : () => setStep(step + 1)} disabled={!ready || imageBusy} cta={step < 2 ? "التالي" : "صمّم العرض"}>
+      <Steps titles={['المحتوى', 'التصميم والصور', 'المراجعة']} current={step} />
+      {step === 0 && <>
       <Field label="العرض هيتعمل من إيه؟">
         <Chips value={src} onChange={setSrc} options={[...(research.length ? [['research', 'من بحث عملته'] as ['research', string]] : []), ['topic', 'موضوع جديد'], ['file', 'ارفع ملف'], ['text', 'الصق نص']]} />
       </Field>
@@ -608,8 +653,8 @@ function DeckForm({ back, start, research, originId }: { originId?: string; back
         <Field label="عدد الشرايح"><Stepper value={o.slides} min={5} max={HOMEWORK_LIMITS.deckSlides} onChange={v => set('slides', v)} unit="شريحة" /></Field>
         <Field label="اللغة"><Chips value={o.language} onChange={v => set('language', v)} options={[['English', 'English'], ['Arabic', 'العربية']]} /></Field>
       </div>
-      <details className="cover-box">
-        <summary>التصميم والصور والإعدادات الإضافية</summary>
+      </>}
+      {step === 1 && <>
       <Field label="ستايل التصميم">
         <div className="styles">{STYLES.map(s => (
           <button type="button" key={s.v} className={'style-card' + (o.style === s.v ? ' on' : '')} onClick={() => set('style', s.v)}>
@@ -621,13 +666,9 @@ function DeckForm({ back, start, research, originId }: { originId?: string; back
         <Chips value={o.imagery} onChange={v => set('imagery', v)} options={[['mixed', 'مزيج ذكي'], ['photos', 'صور طبية حقيقية'], ['diagrams', 'Diagrams ورسومات'], ['illustrations', 'أيقونات ورسوم']]} />
       </Field>
       <Field label="الجمهور"><Chips value={o.audience} onChange={v => set('audience', v)} options={[['Physical therapy and medical students', 'طلبة'], ['Professors and examination committee', 'دكاترة / لجنة'], ['Patients and general public', 'مرضى / عامة']]} /></Field>
-      <Field label="طريقة التصميم" hint={o.hybrid ? 'حد الطلبات المدفوعة للعرض حتى ٥٠ شريحة $0.045، منها $0.0175 لمراجعة Claude.' : undefined}>
-        <Chips value={o.hybrid ? 'hybrid' : 'economy'} onChange={v => set('hybrid', v === 'hybrid')}
-          options={[['hybrid', 'هجين', 'Claude يراجع توزيع الصور والتخطيطات في طلب واحد'], ['economy', 'اقتصادي', 'قوالب جاهزة وتصميم من الكود']]} />
-      </Field>
-      {o.hybrid && <Field label="صور العرض" hint="علّم على الصور اللي عايزها. اكتب وصف للصورة المرفوعة عشان تتوزع على الشريحة المناسبة.">
-        <input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={imageBusy}
-          onChange={e => { void loadImages(Array.from(e.target.files || [])); e.target.value = ''; }} />
+      <Field label="صور العرض" hint="علّم على الصور اللي عايزها. اكتب وصف للصورة المرفوعة عشان تتوزع على الشريحة المناسبة.">
+        <label className="upload-btn guided-upload">ارفع صور العرض<input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={imageBusy}
+          onChange={e => { void loadImages(Array.from(e.target.files || [])); e.target.value = ''; }} /></label>
         <button type="button" className="ghost" onClick={() => setGallery(true)}>اختار من مكتبة الصور</button>
         {imageError && <p role="alert">{imageError}</p>}
         <div className="grid2">{[...uploaded, ...suggested].map(image => (
@@ -640,9 +681,12 @@ function DeckForm({ back, start, research, originId }: { originId?: string; back
               onChange={e => setChecked(old => ({ ...old, [image.src]: e.target.checked }))} /> استخدم الصورة</label>
           </div>
         ))}</div>
-      </Field>}
-      <label className="toggle"><input type="checkbox" checked={o.notes} onChange={e => set('notes', e.target.checked)} /> اكتب ملاحظات المتحدث (اللي هتقوله في كل شريحة)</label>
-      </details>
+      </Field>
+      </>}
+      {step === 2 && <>
+      <h2>راجع العرض قبل التنفيذ</h2>
+      <p className="guided-summary">{o.slides} شريحة · {STYLES.find(style => style.v === o.style)?.name} · {chosenImages.length} صورة <button type="button" onClick={() => setStep(1)}>تعديل</button></p>
+      <label className="toggle"><input type="checkbox" checked={o.notes} onChange={e => set('notes', e.target.checked)} /> أضف ملاحظات المتحدث</label>
       <details className="cover-box">
         <summary>بيانات الغلاف (اختياري)</summary>
         <div className="grid2">
@@ -650,6 +694,7 @@ function DeckForm({ back, start, research, originId }: { originId?: string; back
           <input placeholder="الجامعة / الكلية" value={who.institution} onChange={e => setWho(w => ({ ...w, institution: e.target.value }))} />
         </div>
       </details>
+      </>}
     </FormShell>
     {gallery && <ImagePicker title="صور العرض" query={query.slice(0, 110)} allowNone={false} reverseEnabled={false}
       close={() => setGallery(false)} onPick={image => {

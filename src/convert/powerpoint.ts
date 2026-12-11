@@ -33,10 +33,10 @@ export async function renderPowerPoint(file: File, signal: AbortSignal) {
   return { blob, pdf, count };
 }
 
-export async function slidesToWord(pdf: Awaited<ReturnType<typeof openPdf>>['document'], signal: AbortSignal, progress: (current: number) => void) {
+export async function slidesToWord(pdf: Awaited<ReturnType<typeof openPdf>>['document'], signal: AbortSignal, progress: (current: number) => void, pages = Array.from({ length: pdf.numPages }, (_, i) => i + 1)) {
   const { Document, ImageRun, Packer, Paragraph, AlignmentType, PageOrientation } = await import('docx');
   const children: InstanceType<typeof Paragraph>[] = [];
-  for (let i = 1; i <= pdf.numPages; i++) {
+  for (const i of pages) {
     signal.throwIfAborted();
     progress(i);
     const page = await pdf.getPage(i);
@@ -54,7 +54,7 @@ export async function slidesToWord(pdf: Awaited<ReturnType<typeof openPdf>>['doc
       const image = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('مقدرناش نجهز صورة الشريحة.')), 'image/jpeg', 0.92));
       const scale = Math.min(1000 / viewport.width, 690 / viewport.height);
       children.push(new Paragraph({
-        alignment: AlignmentType.CENTER, pageBreakBefore: i > 1,
+        alignment: AlignmentType.CENTER, pageBreakBefore: i !== pages[0],
         children: [new ImageRun({ type: 'jpg', data: new Uint8Array(await image.arrayBuffer()), transformation: {
           width: Math.floor(viewport.width * scale), height: Math.floor(viewport.height * scale),
         }, altText: { title: 'Slide ' + i, description: 'PowerPoint slide ' + i, name: 'slide-' + i } })],

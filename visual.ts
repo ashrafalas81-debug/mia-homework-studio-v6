@@ -1,3 +1,4 @@
+import fonts from './fonts.json';
 import {renderAsync} from 'docx-preview';
 import {Document,Packer,Paragraph,ImageRun,HeadingLevel} from 'docx';
 import PptxGenJS from 'pptxgenjs';
@@ -63,7 +64,7 @@ start.onclick=async()=>{
       if(file&&field('text').value.trim())throw Error('اختار ملف أو نص واحد. امسح المصدر التاني.');
       const {premium}=await import('./file-studio/premium');
       const title=field('title').value.trim()||file?.name.replace(/\.[^.]+$/,'')||'مستند دراسي';
-      const blob=await premium(file,field('text').value,title,field('theme').value as any,field('student').value.trim(),msg=>status.textContent=msg,preview);
+      const blob=await premium(file,field('text').value,title,field('theme').value as any,field('student').value.trim(),msg=>status.textContent=msg,preview,fonts);
       save(blob,title+'.pdf');status.textContent='الـPDF جاهز. دي معاينة لأول صفحاته.';return;
     }
     if(!file)return;

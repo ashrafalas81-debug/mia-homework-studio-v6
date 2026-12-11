@@ -84,7 +84,8 @@ async function writeSection(ctx: Ctx, i: number, given: Source[], instruction?: 
   ctx.signal.throwIfAborted();
   ctx.update(q => {
     const old = q.sections![i] as (AcademicSection & { figure?: Figure }) | null;
-    q.sections![i] = old?.figure ? { ...res.section, figure: old.figure } : res.section;
+    const figure = old?.figure ?? q.studentFigures?.[i];
+    q.sections![i] = figure ? { ...res.section, figure } : res.section;
     if (old) delete q.citationReview?.[old.id];
     if (res.droppedCitations) (q.citationReview ??= {})[res.section.id] = res.droppedCitations;
   });
