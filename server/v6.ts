@@ -212,10 +212,10 @@ const WriteReq = z.object({
   index: z.number().int().min(0).max(14),
   sourceIds: z.array(z.string().max(250)).max(40),
   sources: z.array(z.any()).max(40),
-  instruction: z.string().max(2000).optional(),
+  instruction: z.string().max(4000).optional(),
   editRequest: z.string().max(4000).optional(),
   editMaterials: z.array(z.object({ name: z.string().max(250), text: z.string().max(HOMEWORK_LIMITS.chatAttachment) })).max(HOMEWORK_LIMITS.attachments).optional(),
-  previous: Section.extend({ keyPoint: z.string().optional() }).nullable().optional(),
+  previous: z.union([Section.extend({ keyPoint: z.string().optional() }), z.strictObject({}).transform(() => null)]).nullable().optional(),
 }).strict();
 
 export const SectionV6 = Section.extend({ keyPoint: z.string() }).strict();

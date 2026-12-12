@@ -111,6 +111,7 @@ export async function api(path: string, body: any, signal?: AbortSignal) {
     const arabic = typeof localStorage !== 'undefined' && localStorage.getItem('mia-lang') !== 'en';
     const messages: Record<string,string> = {
       INVALID_REQUEST:'تعذّر إرسال الطلب بصيغته الحالية للنموذج. المحادثة محفوظة.',
+      INVALID_INPUT:'السيرفر رفض بيانات التعديل. المسودة محفوظة، ومحتوى القسم ما اتغيّرش.',
       FREE_CONTEXT_LIMIT:'حجم الرسائل أو المرفقات أكبر من سعة النموذج المتاح. اختار الصفحات المتعلقة بالمطلوب.',
       INVALID_CITATIONS:'تعذر تصحيح بعض المراجع بعد المحاولة التلقائية. اضغط حاول تاني لاستكمال الدفعة المتوقفة؛ الدفعات الناجحة محفوظة.',
       INVALID_OUTPUT:'النتيجة رجعت بصيغة غير مكتملة. اضغط حاول تاني لاستكمال الدفعة المتوقفة.',

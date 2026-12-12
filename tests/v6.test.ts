@@ -291,3 +291,20 @@ it('locates supported assignment evidence and downgrades invented matches', asyn
   ], '[Page 3]\nThis report introduces the topic.', true);
   expect(result.map(item => [item.status, item.location])).toEqual([['met', 'صفحة 3'], ['uncertain', ''], ['uncertain', '']]);
 });
+
+it('writes an approved edit for an empty section from a saved draft', async () => {
+  const source = mockSources(2);
+  const title = 'Strengths and Limitations of the Protocol';
+  const request = {
+    options: ro, title: 'Hand burn', outline: ['Introduction', title],
+    section: { heading: title, focus: 'Critique existing evidence', words: 200 },
+    index: 1, sourceIds: source.map(item => item.id), sources: source,
+    instruction: 'Compare and contrast the existing rehabilitation protocols.',
+    editRequest: 'اوكي نفذ', editMaterials: [],
+  };
+  for (const previous of [null, {}]) {
+    const response = await call('research/section', { ...request, previous });
+    expect(response.status).toBe(200);
+    expect((await response.json()).section.id).toBe('s2');
+  }
+});

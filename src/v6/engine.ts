@@ -75,11 +75,18 @@ const slim = (s: Source) => ({ id: s.id, title: s.title, year: s.year, abstract:
 
 async function writeSection(ctx: Ctx, i: number, given: Source[], instruction?: string, edit?: { editRequest: string; editMaterials: { name: string; text: string }[] }) {
   const p = ctx.get();
+  const previous = p.sections?.[i] as (AcademicSection & { keyPoint?: string }) | null | undefined;
   const res = await retry(() => post('research/section', {
     options: p.ro, title: p.title, outline: p.outline!.map(o => o.heading), section: p.outline![i], index: i,
     ...edit,
     sourceIds: given.map(s => s.id), sources: given.map(slim),
-    ...(instruction ? { instruction, previous: (({ figure: _f, ...rest }: any) => rest)(p.sections![i] || {}) } : {}),
+    ...(instruction ? {
+      instruction: instruction.slice(0, 4000),
+      previous: previous ? {
+        id: previous.id, heading: previous.heading, paragraphs: previous.paragraphs,
+        tables: previous.tables, diagram: previous.diagram, keyPoint: previous.keyPoint,
+      } : null,
+    } : {}),
   }, ctx.signal));
   ctx.signal.throwIfAborted();
   ctx.update(q => {
@@ -555,8 +562,9 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
       if (image) placeImage(ctx, [after], image);
       await redraw(ctx);
     } else {
+      if (items.length >= 14) return ctx.say('البحث وصل لـ١٤ قسم. اختار قسم موجود عشان تضيف المحتوى جوّاه.', 'error');
       const words = Math.round((ctx.get().outline!.reduce((n, o) => n + o.words, 0) / ctx.get().outline!.length));
-      ctx.update(q => { q.outline!.splice(after, 0, { heading: plan.instruction.slice(0, 80), focus: plan.instruction, words }); q.sections!.splice(after, 0, null); });
+      ctx.update(q => { q.outline!.splice(after, 0, { heading: plan.instruction.slice(0, 80), focus: plan.instruction.slice(0, 600), words }); q.sections!.splice(after, 0, null); });
       ctx.progress('بكتب الجزء الجديد…');
       await writeSection(ctx, after, distribute(ctx.get().sources, 1, 8)[0], plan.instruction, edit);
     }
