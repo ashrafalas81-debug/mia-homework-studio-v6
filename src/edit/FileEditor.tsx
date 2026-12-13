@@ -173,7 +173,10 @@ export default function FileEditor({back}: {back: () => void}) {
       signal.throwIfAborted();
       if (!validateProposal(response,doc.format,doc.units.length)) throw new Error('حدّد الصفحة والتعديل بشكل أوضح.');
       if (response.action !== 'answer') propose(response);
-      setMessages(old => [...old,{ user:true,text:request },assistant(response.reply || 'راجع التعديل المقترح.')]);
+      const reply = response.action === 'answer'
+        ? response.reply || 'ممكن توضّح سؤالك؟'
+        : 'ده اقتراح للمعاينة. راجع التعديل، وبعدها اضغط «تطبيق التعديل».';
+      setMessages(old => [...old, { user:true, text:request }, assistant(reply)]);
       setMessage('');
       setAttachment(undefined);
     });
