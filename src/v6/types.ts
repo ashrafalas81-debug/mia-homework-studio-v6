@@ -48,6 +48,7 @@ export type Msg = { id: string; role: 'user' | 'assistant'; content: string; at:
 export type Figure = { data: string; caption: string; credit: string; width: number; height: number };
 
 export type V6Project = {
+  delivery?: "word"|"pdf"|"pptx"|"both";
   id: string;
   kind: Kind;
   title: string;

@@ -26,6 +26,7 @@ export async function exportFile(p: V6Project, kind: string, progress: (s: strin
   if (kind === 'premium_pdf') {
     const { buildPremiumPdf } = await import('./docDesign');
     const r = await buildPremiumPdf(p, p.docStyle || DEFAULT_DOC_STYLE, progress);
+    if(p.delivery && p.ro && r.pages!==p.ro.pages && !confirm('عدد الصفحات الفعلي '+r.pages+' والمطلوب '+p.ro.pages+'. تحب تنزّل النسخة الحالية؟ تقدر تلغي وتطلب تعديل الطول من الشات.')) return 'لم يتم التنزيل. عدد الصفحات الفعلي '+r.pages;
     download(r.blob, name + '.pdf');
     return `PDF جاهز: ${r.pages} صفحة${p.ro && r.pages !== p.ro.pages ? ` (العدد المطلوب ${p.ro.pages})` : ''}`;
   }

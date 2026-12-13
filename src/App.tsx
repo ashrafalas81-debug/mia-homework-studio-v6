@@ -162,7 +162,10 @@ export default function App() {
 
   return (
     <div className="app" dir="rtl">
-      <div hidden={view.name!=='home'}><Agent advanced={s=>{setSeed(s);setDeckOrigin(undefined);go(s instanceof File?'/convert':s.kind==='lab'?'/lab-report':s.kind==='deck'?'/powerpoint':'/research')}} go={path=>{setDeckOrigin(undefined);go(path)}} start={start} create={newProject}/></div>
+      <div hidden={view.name!=='home'}><Agent advanced={s=>{setSeed(s);setDeckOrigin(undefined);go(s instanceof File?'/convert':s.kind==='lab'?'/lab-report':s.kind==='deck'?'/powerpoint':'/research')}} go={path=>{setDeckOrigin(undefined);go(path)}} projects={store.map} stop={id=>jobs.current.get(id)?.abort()} change={(id,t)=>{
+store.update(id,p=>{p.messages=[...p.messages,{id:uid(),role:'user',content:t,at:now()}]})
+void run(id,async ctx=>{await handleMessage(ctx,t,null,[])})
+}} start={p=>{store.add(p);void run(p.id,p.kind==='deck'?runDeck:runResearch)}} create={newProject}/></div>
       {view.name === 'files' && <SavedFiles projects={[...store.map.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))} go={go} remove={store.remove} saveError={store.saveError} restore={list => list.forEach(p => {
         const existing = store.map.get(p.id);
         if (!existing) store.add(p);

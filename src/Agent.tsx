@@ -1,4 +1,14 @@
 import {
+  begin,
+  revise,
+  issue,
+  intake,
+  extraction,
+  type Brief,
+  type Extracted,
+} from "../shared/intake";
+import { Setup, Delivery, applyBrief, draftKey } from "./agent/Project";
+import {
   lazy,
   Suspense,
   useEffect,
@@ -7,221 +17,26 @@ import {
   type ReactNode,
 } from "react";
 import { api } from "./store";
-import {
-  digits,
-  local,
-  operation,
-  decision,
-  type Decision,
-  type Task,
-} from "../shared/agent";
-import { download, pdfWork } from "./files";
+import { local, decision, type Decision, type Task } from "../shared/agent";
+import { download } from "./files";
 import { readFile } from "./v6/readFile";
-import { formats, outputs, convert, type Format } from "./convert/formats";
-import { ref, type Source } from "../shared/model";
-import { inspect, ops, Coach } from "./Extras";
-import { DEFAULT_FORMAT } from "./v6/docDesign";
-import { DEFAULT_STYLE } from "./v6/templates";
 import type { Kind, V6Project } from "./v6/types";
 import "./agent.css";
 const Editor = lazy(() => import("./edit/FileEditor"));
-const names: Record<Task, string> = {
-  research: "بحث أو Assignment",
-  deck: "عرض تقديمي",
-  edit: "تعديل ملف",
-  convert: "تحويل ملف",
-  pdf: "صفحات PDF",
-  scan: "قراءة النص",
-  refs: "مراجع",
-  coach: "تدريب على العرض",
-  quality: "فحص سريع",
-  review: "راجع شغلي",
-  lab: "تقرير معمل",
-  clarify: "خيارات تانية",
-};
-type Entry = { me?: boolean; text: string; body?: ReactNode };
-type Choice = [string, () => void];
-type Pending = {
-  task: Task;
-  request: string;
-  op?: Decision["operation"];
-  target?: Format;
-  draft?: string;
-  incomplete?: boolean;
-  source?: File;
-  arg?: string;
-};
-const ext = (f: File) => f.name.split(".").pop()!.toLowerCase();
-const starter: Task[] = ["research", "deck", "convert", "edit", "review"];
-const image = (f: File) =>
-  /^image\//.test(f.type) || /^(jpg|jpeg|png|webp|heic)$/.test(ext(f));
-function Citations({ items }: { items: Source[] }) {
-  const [style, set] = useState<"APA" | "Vancouver" | "Harvard">("APA");
-  return (
-    <div>
-      <select
-        aria-label="تنسيق المراجع"
-        value={style}
-        onChange={(e) => set(e.target.value as typeof style)}
-      >
-        {["APA", "Vancouver", "Harvard"].map((x) => (
-          <option key={x}>{x}</option>
-        ))}
-      </select>
-      {items.map((s) => (
-        <details key={s.id}>
-          <summary dir="auto">{ref(s, style)}</summary>
-          <p dir="auto">{s.abstract}</p>
-          {/^https?:\/\//i.test(s.url) && (
-            <a href={s.url} target="_blank" rel="noreferrer">
-              افتح المصدر
-            </a>
-          )}
-        </details>
-      ))}
-      <button
-        onClick={() =>
-          download(
-            new Blob([items.map((s) => ref(s, style)).join("\n\n")]),
-            "References.txt",
-          )
-        }
-      >
-        تنزيل المراجع ↓
-      </button>
-    </div>
-  );
-}
-function Setup({
-  kind,
-  request,
-  content,
-  launch,
-  advanced,
-}: {
-  kind: "deck" | "research";
-  request: string;
-  content: string;
-  launch: (
-    title: string,
-    n: number,
-    lang: "Arabic" | "English",
-    notes: string,
-  ) => void;
-  advanced: (
-    title: string,
-    n: number,
-    lang: "Arabic" | "English",
-    notes: string,
-  ) => void;
-}) {
-  const deck = kind === "deck";
-  const [title, setTitle] = useState(
-    (
-      digits(request)
-        .split(/\s+(?:عن|about|on)\s+/i)
-        .pop() || ""
-    )
-      .replace(/\d+\s*(?:صفح\S*|شريح\S*|شرائح|شرايح|سلايد\S*|slides?|pages?)/gi, "")
-      .trim()
-      .slice(0, 400),
-  );
-  const [n, setN] = useState(
-    Number(
-      digits(request).match(
-        /(\d+)\s*(?:صفح|شريح|شرائح|سلايد|شرايح|slides?|pages?)/i,
-      )?.[1],
-    ) || (deck ? 12 : 8),
-  );
-  const [lang, setLang] = useState<"Arabic" | "English">(
-    /عربي|arabic/i.test(request) ? "Arabic" : "English",
-  );
-  const [notes, setNotes] = useState(
-    [request, content].filter(Boolean).join("\n"),
-  );
-  const max = deck ? 60000 : 30000;
-  const last = useRef(request);
-  useEffect(() => {
-    if (last.current === request) return;
-    const follow = request.slice(last.current.length).trim();
-    last.current = request;
-    setNotes((old) => old + "\n" + follow);
-    const count = digits(follow).match(
-      /(\d+)\s*(?:صفح|شريح|شرائح|سلايد|شرايح|slides?|pages?)/i,
-    );
-    if (count) setN(+count[1]);
-    if (/عربي|arabic/i.test(follow)) setLang("Arabic");
-    if (/انجليزي|إنجليزي|english/i.test(follow)) setLang("English");
-    if (!title) setTitle(follow.slice(0, 400));
-  }, [request]);
-  return (
-    <div className="ag-setup">
-      <label>
-        العنوان
-        <input
-          dir="auto"
-          placeholder="اكتب عنوان الموضوع"
-          maxLength={400}
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-      </label>
-      <div>
-        <label>
-          {deck ? "الشرائح" : "الصفحات"}
-          <input
-            type="number"
-            min={deck ? 4 : 1}
-            max={deck ? 50 : 40}
-            value={n || ""}
-            onChange={(e) => setN(+e.target.value)}
-          />
-        </label>
-        <label>
-          اللغة
-          <select
-            value={lang}
-            onChange={(e) => setLang(e.target.value as typeof lang)}
-          >
-            <option>English</option>
-            <option value="Arabic">عربي</option>
-          </select>
-        </label>
-      </div>
-      <label>
-        {deck ? "المحتوى والتعليمات" : "تعليمات الدكتور"}
-        <textarea
-          rows={3}
-          dir="auto"
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-        />
-      </label>
-      <small>
-        {deck
-          ? "تصميم حديث · ملاحظات للمتحدث"
-          : "مراجع علمية · APA · مستوى جامعي"}
-      </small>
-      {notes.length > max && <small>اختصر النص إلى {max} حرف.</small>}
-      <button
-        className="ag-primary"
-        disabled={
-          title.trim().length < 2 ||
-          !Number.isInteger(n) ||
-          n < (deck ? 4 : 1) ||
-          n > (deck ? 50 : 40) ||
-          notes.length > max
-        }
-        onClick={() => launch(title.trim(), n, lang, notes)}
-      >
-        ابدأ {deck ? "العرض" : "البحث"}
-      </button>
-      <button onClick={() => advanced(title, n, lang, notes)}>
-        إعدادات متقدمة
-      </button>
-    </div>
-  );
-}
+import {
+  names,
+  image,
+  ext,
+  starter,
+  type Pending,
+  type Entry,
+  type Choice,
+  type ToolContext,
+} from "./agent/tools";
+import { references } from "./agent/references";
+import { review } from "./agent/review";
+import { scan } from "./agent/scan";
+import { transform } from "./agent/transform";
 export type Seed = {
   kind: Kind;
   title: string;
@@ -233,11 +48,17 @@ export default function Agent({
   go,
   start,
   create,
+  projects,
+  stop,
+  change,
   advanced,
 }: {
   advanced: (seed: Seed | File) => void;
   go: (path: string) => void;
   start: (p: V6Project) => void;
+  projects: Map<string, V6Project>;
+  stop: (id: string) => void;
+  change: (id: string, t: string) => void;
   create: (kind: Kind, title: string) => V6Project;
 }) {
   const [log, setLog] = useState<Entry[]>([]);
@@ -248,11 +69,34 @@ export default function Agent({
   const [choices, suggest] = useState<Choice[]>([]);
   const [pending, wait] = useState<Pending>();
   const [editor, edit] = useState<{ file: File; request: string }>();
-  const [setup, configure] = useState<{
-    kind: "deck" | "research";
-    request: string;
-    content: string;
-  }>();
+  const [setup, configure] = useState<Brief | undefined>(() => {
+    try {
+      return intake.parse(
+        JSON.parse(sessionStorage.getItem(draftKey) || "null"),
+      );
+    } catch {
+      return undefined;
+    }
+  });
+  const [active, select] = useState(() => {
+    try {
+      return sessionStorage.getItem("mia:lastAgent") || "";
+    } catch {
+      return "";
+    }
+  });
+  const project = projects.get(active);
+  useEffect(() => {
+    try {
+      if (setup) sessionStorage.setItem(draftKey, JSON.stringify(setup));
+      else sessionStorage.removeItem(draftKey);
+    } catch {}
+  }, [setup]);
+  useEffect(() => {
+    try {
+      sessionStorage.setItem("mia:lastAgent", active);
+    } catch {}
+  }, [active]);
   const [more, expand] = useState(false);
   const control = useRef<AbortController | null>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -267,10 +111,11 @@ export default function Agent({
   useEffect(() => {
     const el = panel.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [log, choices, busy, setup, editor, more]);
+  }, [log, choices, busy, setup?.step, editor, more, active, project?.status]);
   useEffect(() => () => control.current?.abort(), []);
   function reset() {
     if (control.current) return;
+    select("");
     setLog([]);
     attach([]);
     write("");
@@ -302,8 +147,36 @@ export default function Agent({
       say("اختار لحد 12 ملف بإجمالي 60 ميجا.");
       return;
     }
+    if (setup) {
+      const job = new AbortController();
+      control.current = job;
+      progress("بقرأ المرفقات…");
+      void (async () => {
+        try {
+          const chunks = [];
+          for (const f of list) {
+            const r = await readFile(f, progress, job.signal);
+            chunks.push(r.text);
+            if (r.warnings.length) say(r.warnings.join(" "));
+          }
+          job.signal.throwIfAborted();
+          configure({
+            ...setup,
+            content: [setup.content, ...chunks].filter(Boolean).join("\n"),
+            step: 0,
+          });
+          say("أضفت النص للتعليمات. راجعه قبل البدء.");
+        } catch (e) {
+          say((e as Error).message);
+        } finally {
+          control.current = null;
+          progress("");
+        }
+      })();
+      return;
+    }
+    select("");
     attach(fs);
-    configure(undefined);
     if (pending) {
       suggest([]);
       if (pending.op === "merge" && fs.length < 2) {
@@ -342,6 +215,10 @@ export default function Agent({
     message = text.trim(),
   ) {
     if (control.current) return;
+    if (message.length > 4000) {
+      say("اختصر الرسالة إلى 4000 حرف أو ارفعها كملف.");
+      return;
+    }
     const prev = chosen ? undefined : pending;
     if (!chosen && !message && !prev && fs.length) {
       toggle(false);
@@ -349,19 +226,43 @@ export default function Agent({
       suggest([]);
       return;
     }
-    if (
-      setup &&
-      !chosen &&
-      message &&
-      (!local(message) || local(message) === setup.kind)
-    ) {
+    if (project && !chosen && message) {
+      if (project.status === "working") {
+        say("استنى اكتمال الخطوة الحالية أو اضغط إيقاف.");
+        return;
+      }
+      if (
+        project.kind !== "deck" &&
+        /حول.*عرض|اعمل.*عرض|powerpoint/i.test(message)
+      ) {
+        write("");
+        fromResearch(project);
+        return;
+      }
       say(message, undefined, true);
       write("");
-      configure({
-        ...setup,
-        request: [setup.request, message].filter(Boolean).join("\n"),
-      });
-      say("أضفت رسالتك للتعليمات. راجع الإعدادات قبل البدء.");
+      change(project.id, message);
+      return;
+    }
+    if (setup && !chosen && message) {
+      say(message, undefined, true);
+      write("");
+      if (/^(إلغاء|الغاء|cancel)$/i.test(message)) {
+        configure(undefined);
+        return;
+      }
+      if (
+        /^(التالي|تمام|تخطي|ابدأ|ابدأ التنفيذ|ابدأ البحث|ابدأ العرض|start)$/i.test(
+          message.trim(),
+        )
+      ) {
+        if (issue(setup)) {
+          say(issue(setup));
+          return;
+        }
+        if (setup.step === 3) launch();
+        else configure({ ...setup, step: setup.step + 1 });
+      } else configure(revise(setup, message));
       return;
     }
     const prompt = [prev?.request, message].filter(Boolean).join("\n");
@@ -423,7 +324,10 @@ export default function Agent({
             "v6/agent",
             {
               message: prompt.slice(0, 4000),
-              context: log.slice(-4).map((l) => l.text.slice(0, 300)),
+              context: log
+                .filter((l) => !l.me)
+                .slice(-4)
+                .map((l) => l.text.slice(0, 300)),
               extensions: fs.map((f) => ext(f).slice(0, 10)),
             },
             signal,
@@ -437,6 +341,18 @@ export default function Agent({
       }
       const p: Pending = { task, ...prev, ...extra, request: prompt };
       const file = fs[0];
+      if (
+        task === "pdf" &&
+        file &&
+        /دمج|merge/i.test(prompt) &&
+        fs.length === 1
+      ) {
+        ask(
+          { task, request: prompt, op: "merge" },
+          "ضيف ملف تاني. الدمج بنفس ترتيب المرفقات.",
+        );
+        return;
+      }
       if (task === "lab") {
         advanced({
           kind: "lab",
@@ -456,94 +372,80 @@ export default function Agent({
           return;
         }
         const content = await all();
-        configure({ kind: task, request: route?.topic || prompt, content });
-        say("راجع التفاصيل قبل ما أبدأ. تقدر تغيّر العنوان والعدد واللغة.");
-        return;
-      }
-      if (task === "refs") {
-        const query = (
-          route?.topic ||
-          prompt.replace(
-            /^(?:هات|عايز|ابحث عن|محتاج)?\s*(?:مراجع|مصادر|references?|sources?)\s*(?:عن|لـ|for|on)?\s*/i,
-            "",
-          )
-        ).trim();
-        if (query.length < 2 && !file) {
-          ask(
-            { ...p, request: "" },
-            "عن أي موضوع؟ اكتب كلمات البحث، ويفضل بالإنجليزي.",
-          );
-          return;
+        let x: Extracted | undefined;
+        if (content || prompt.length > 110) {
+          progress("بستخرج المطلوب من التعليمات…");
+          try {
+            const text = [content.slice(0, 7000), prompt.slice(-1800)]
+              .join("\n")
+              .replace(
+                /^.*(?:student id|student name|اسم الطالب|الرقم الجامعي).*$/gim,
+                "",
+              );
+            x = extraction.parse(
+              await api("v6/agent/brief", { kind: task, text }, signal),
+            );
+          } catch {
+            signal.throwIfAborted();
+            say("التحليل الذكي ما اكتملش. راجع الإعدادات المستخرجة محليًا.");
+          }
         }
-        const q =
-          query ||
-          (await read(file)).split("\n").find((l) => l.trim().length > 5) ||
-          "";
-        const r = await api(
-          "v6/sources",
-          {
-            queries: [q.slice(0, 200)],
-            mode: /عام|crossref/i.test(prompt) ? "general" : "scientific",
-            want: 8,
-            recentYears: 0,
-          },
-          signal,
-        );
-        say(
-          "لقيت " + r.sources.length + " مراجع من " + r.via,
-          <Citations items={r.sources} />,
-        );
-        return;
-      }
-      if (task === "review" && prev?.draft) {
-        const instructions = fs.length ? await all() : message;
-        if (instructions.trim().length < 3 || instructions.length > 6500) {
-          ask(prev, "اكتب التعليمات في حدود 3 إلى 6500 حرف.");
-          attach([]);
-          return;
+        const brief = begin(task, prompt, content, x);
+        if (route?.topic) brief.title = route.topic.slice(0, 400);
+        if (!brief.title && content) {
+          const heading = content
+            .split(/\r?\n/)
+            .map((t) => t.trim())
+            .find(
+              (t) =>
+                t.length > 3 &&
+                t.length < 100 &&
+                !/^(?:\[|student|name|id|اسم|جامعة)/i.test(t),
+            );
+          if (heading) brief.title = heading;
         }
-        const r = await api(
-          "v6/assignment/review",
-          {
-            instructions,
-            draft: prev.draft,
-            incomplete:
-              !!prev.incomplete || fs.some((f) => partial.current.has(f)),
-          },
-          signal,
-        );
+        configure(brief);
+        attach([]);
         say(
-          "دي نتيجة المقارنة",
-          <div>
-            {r.items.map((x: any, i: number) => (
-              <details key={i}>
-                <summary>
-                  {
-                    (
-                      {
-                        met: "متحقق",
-                        partial: "جزئي",
-                        missing: "ناقص",
-                        uncertain: "غير مؤكد",
-                      } as Record<string, string>
-                    )[x.status]
-                  }{" "}
-                  · {x.requirement}
-                </summary>
-                {[x.location, x.evidence, x.suggestion].join("\n")}
-              </details>
-            ))}
-          </div>,
+          brief.title
+            ? "راجع التفاصيل قبل ما أبدأ. تقدر تغيّر العنوان والعدد واللغة."
+            : "اكتب عنوان الموضوع هنا عشان نكمّل.",
         );
-        attach(prev.source ? [prev.source] : []);
         return;
       }
+
+      const tool: ToolContext = {
+        task,
+        file,
+        fs,
+        prompt,
+        message,
+        signal,
+        route,
+        prev,
+        extra,
+        say,
+        ask,
+        submit,
+        read,
+        all,
+        progress,
+        attach,
+        suggest,
+        cache,
+        partial,
+        advanced,
+        result,
+        edit,
+      };
+      if (task === "refs") return await references(tool);
+      if (task === "review" && prev?.draft) return await review(tool);
       if (!file && !(task === "quality" && message.length > 30)) {
         ask(
           {
             ...p,
             request: prompt,
-            op: extra?.op || operation(prompt) || route?.operation,
+            op: extra?.op || route?.operation,
             target: route?.target || undefined,
           },
           task === "review"
@@ -577,226 +479,10 @@ export default function Agent({
         });
         return;
       }
-      if (task === "review") {
-        const draft = await read(file);
-        if (draft.length < 10 || draft.length > 32000)
-          throw Error("المسودة لازم تكون بين 10 و32000 حرف.");
-        attach(fs.slice(1));
-        ask(
-          {
-            task,
-            request: "",
-            draft,
-            source: file,
-            incomplete: partial.current.has(file),
-          },
-          fs.length > 1
-            ? "اعتبرت أول ملف مسودة. اضغط إرسال لمقارنتها بباقي المرفقات كتعليمات."
-            : "قرأت المسودة. اكتب شروط الدكتور هنا أو ارفع صورة التعليمات.",
-          [
-            [
-              "فحص بدون تعليمات",
-              () => {
-                attach([file]);
-                void submit("quality", [file]);
-              },
-            ],
-          ],
-        );
-        return;
-      }
-      if (task === "scan" || task === "quality" || task === "coach") {
-        const body = file ? await all() : message;
-        const parts = body
-          .split(/\[(?:Slide|Page)\s+\d+\]|\n\s*\n/i)
-          .filter((s) => s.trim());
-        if (task === "quality") {
-          say(
-            inspect(parts) +
-              "\nفحص نصي مبدئي، راجع التنسيق والمعلومات قبل التسليم.",
-          );
-          return;
-        }
-        if (task === "coach") {
-          if (!parts.length) throw Error("محتاج شرائح فيها نص مقروء.");
-          say(
-            "نتدرّب على " + parts.length + " أجزاء.",
-            <div className="ag-setup">
-              <Coach parts={parts} notes={[]} />
-            </div>,
-          );
-          return;
-        }
-        const scan = new File([body], "Scan.txt", { type: "text/plain" });
-        cache.current.set(scan, body);
-        const hints = body
-          .split(/\n/)
-          .filter((l) =>
-            /deadline|due date|references?|pages?|words?|slides?|تسليم|مراجع|صفحات|كلم[ةا]|شرائح|شريحة/i.test(
-              l,
-            ),
-          )
-          .slice(0, 4);
-        say(
-          "استخرجت " + body.trim().split(/\s+/).length + " كلمة.",
-          <div>
-            {hints.length > 0 && (
-              <details open>
-                <summary>متطلبات محتملة</summary>
-                {hints.map((h, i) => (
-                  <p dir="auto" key={i}>
-                    {h.slice(0, 180)}
-                  </p>
-                ))}
-              </details>
-            )}
-            <details>
-              <summary>عرض النص</summary>
-              <p dir="auto">{body}</p>
-            </details>
-            <button onClick={() => download(scan, scan.name)}>
-              تنزيل النص
-            </button>
-            <button
-              onClick={() =>
-                navigator.clipboard
-                  ?.writeText(body)
-                  .then(() => say("تم نسخ النص."))
-                  .catch(() => say("حدد النص وانسخه يدويًا."))
-              }
-            >
-              نسخ
-            </button>
-            <button
-              onClick={() => {
-                attach([scan]);
-                suggest([]);
-                say("النص جاهز كملف للتعديل أو التحويل.");
-              }}
-            >
-              استخدم النص كملف
-            </button>
-          </div>,
-        );
-        suggest(
-          (["research", "deck", "quality"] as Task[]).map((t) => [
-            names[t],
-            () => submit(t, fs, undefined, ""),
-          ]),
-        );
-        return;
-      }
-      if (task === "convert" && !image(file)) {
-        const allowed = outputs[ext(file)] || [];
-        const target =
-          extra?.target ||
-          prev?.target ||
-          route?.target ||
-          (/^(pdf|بي دي اف)$/i.test(message)
-            ? ext(file) === "pptx"
-              ? "pdf-original"
-              : "pdf"
-            : /^(word|وورد|ورد)$/i.test(message)
-              ? "word-text"
-              : /^(pptx?|powerpoint|بوربوينت)$/i.test(message)
-                ? "pptx"
-                : /(?:إلى|الى|ل|to|→)\s*(?:pdf|بي دي اف)/i.test(prompt)
-                  ? ext(file) === "pptx"
-                    ? "pdf-original"
-                    : "pdf"
-                  : /(?:إلى|الى|ل|to|→)\s*(?:word|ورد|وورد)/i.test(prompt)
-                    ? "word-text"
-                    : /(?:إلى|الى|ل|to|→)\s*(?:ppt|powerpoint|بوربوينت)/i.test(
-                          prompt,
-                        )
-                      ? "pptx"
-                      : undefined);
-        if (!allowed.length) throw Error("الصيغة دي مش مدعومة للتحويل.");
-        if (!target || !allowed.includes(target)) {
-          ask({ task, request: "" }, "عايز تستلم الملف بإيه؟", [
-            ...allowed.map((f): Choice => [
-              formats[f][0],
-              () => submit("convert", fs, { target: f }, ""),
-            ]),
-            ["إعدادات التحويل", () => advanced(file)],
-          ]);
-          return;
-        }
-        const out = await convert({
-          file,
-          text: "",
-          format: target,
-          first: 1,
-          palette: "university",
-          signal,
-          progress,
-        });
-        result(out.blob, out.name, out.detail);
-        return;
-      }
-      if (
-        task === "convert" &&
-        image(file) &&
-        !/(?:pdf|بي دي اف)/i.test(prompt)
-      ) {
-        ask(
-          { task: "pdf", request: "" },
-          "أقدر أجمع الصور في PDF أو أستخرج النص عشان تعدّله وتحوله لـ Word.",
-          [
-            ["صور إلى PDF", () => submit("pdf", fs, { op: "images" }, "")],
-            ["استخراج النص", () => submit("scan", fs, undefined, "")],
-          ],
-        );
-        return;
-      }
-      const op =
-        extra?.op ||
-        prev?.op ||
-        route?.operation ||
-        operation(prompt) ||
-        (fs.every(image) ? "images" : "");
-      if (!op) {
-        ask(
-          { task: "pdf", request: "" },
-          "تحب أعمل إيه في صفحات الملف؟",
-          (Object.keys(ops) as (keyof typeof ops)[])
-            .filter((k) => k !== "images")
-            .map((k) => [ops[k], () => submit("pdf", fs, { op: k }, "")]),
-        );
-        return;
-      }
-      if (op === "merge" && fs.length < 2) {
-        ask(
-          { task: "pdf", request: "دمج", op },
-          "ضيف ملف PDF تاني. الدمج بنفس ترتيب المرفقات.",
-        );
-        return;
-      }
-      if (op !== "images" && fs.some((f) => ext(f) !== "pdf"))
-        throw Error("العملية دي محتاجة ملفات PDF.");
-      if (fs.length > 1 && !["merge", "images"].includes(op))
-        throw Error("اختار ملف واحد فقط.");
-      const arg =
-        extra?.arg ||
-        route?.argument ||
-        (op === "watermark"
-          ? prev?.op
-            ? message
-            : ""
-          : digits(prompt).match(/\d+(?:\s*[-,]\s*\d+)*/)?.[0]) ||
-        "";
-      if (["extract", "remove", "reorder", "watermark"].includes(op) && !arg) {
-        ask(
-          { task: "pdf", request: "", op },
-          op === "watermark"
-            ? "اكتب العلامة المائية بحروف إنجليزية."
-            : "اكتب أرقام الصفحات بالترتيب، مثل 1-3,5",
-        );
-        return;
-      }
-      const blob = await pdfWork(fs, op, arg, arg, progress);
-      signal.throwIfAborted();
-      result(blob, op + ".pdf", "جهزت نسخة PDF جديدة · " + ops[op]);
+
+      if (task === "review") return await review(tool);
+      if (["scan", "quality", "coach"].includes(task)) return await scan(tool);
+      return await transform(tool);
     } catch (e) {
       say(
         signal.aborted
@@ -812,65 +498,45 @@ export default function Agent({
       progress("");
     }
   }
-  function launch(
-    title: string,
-    n: number,
-    language: "Arabic" | "English",
-    notes: string,
-  ) {
-    if (!setup) return;
-    const p = create(setup.kind, title);
-    if (setup.kind === "deck") {
-      p.dk = {
-        topic: title,
-        content: notes,
-        slides: n,
-        language,
-        style: "modern",
-        imagery: "mixed",
-        notes: true,
-        audience: "University students",
-        withSources: !setup.content,
-        premium: false,
-        hybrid: true,
-      };
-      p.coverInfo = {
-        presenter: "",
-        institution: "",
-        date: new Date().toLocaleDateString(),
-      };
-      p.style = { ...DEFAULT_STYLE };
-    } else {
-      p.ro = {
-        path: "research",
-        topic: title,
-        pages: n,
-        language,
-        sourceMode: "scientific",
-        level: "Undergraduate",
-        citationStyle: "APA",
-        minRefs: 10,
-        recentYears: 10,
-        extras: ["abstract", "tables", "diagrams"],
-        instructions: notes,
-        assignment: /assignment|اسايمنت/i.test(notes),
-      };
-      p.coverImage = null;
-      p.docFormat = { ...DEFAULT_FORMAT, referencesPage: true };
+  function fromResearch(p: V6Project) {
+    const content =
+      p.sections
+        ?.map((s) =>
+          s
+            ? [
+                s.heading,
+                ...s.paragraphs.map((x) => x.text),
+                ...s.tables.map((t) =>
+                  t.rows.map((row) => row.join(" | ")).join("\n"),
+                ),
+              ].join("\n")
+            : "",
+        )
+        .join("\n\n") || "";
+    if (!content) {
+      say("البحث لسه مفيهوش محتوى جاهز.");
+      return;
     }
-    p.messages = [
-      {
-        id: crypto.randomUUID(),
-        role: "user",
-        at: p.createdAt,
-        content: notes.slice(0, 1000) || title,
-      },
-    ];
+    select("");
+    configure({
+      ...begin("deck", ""),
+      title: p.title,
+      content,
+      lang: p.ro?.language || "English",
+      student: p.cover.student,
+      university: p.cover.university,
+      professor: p.cover.professor,
+      course: p.cover.course,
+      refs: 0,
+    });
+  }
+  function launch() {
+    if (!setup || issue(setup)) return;
+    const p = applyBrief(create(setup.kind, setup.title.trim()), setup);
     configure(undefined);
-    say(
-      "بدأت مشروع " + title,
-      <button onClick={() => go("/projects/" + p.id)}>افتح المشروع</button>,
-    );
+    attach([]);
+    select(p.id);
+    say("بدأت مشروع " + p.title);
     start(p);
   }
   if (editor)
@@ -887,7 +553,7 @@ export default function Agent({
       </Suspense>
     );
   const actions = choices.length ? choices : options(recommend(files));
-  const empty = !log.length;
+  const empty = !log.length && !setup && !project;
   return (
     <main className="ag" dir="rtl">
       <header>
@@ -921,11 +587,30 @@ export default function Agent({
             </div>
           ) : setup ? (
             <Setup
-              {...setup}
+              b={setup}
+              set={configure}
               launch={launch}
-              advanced={(title, n, lang, notes) =>
-                advanced({ kind: setup.kind, title, n, lang, notes })
+              cancel={() => configure(undefined)}
+              advanced={() =>
+                advanced({
+                  kind: setup.kind,
+                  title: setup.title,
+                  n: setup.n,
+                  lang: setup.lang,
+                  notes: [setup.notes, setup.content]
+                    .filter(Boolean)
+                    .join("\n"),
+                })
               }
+            />
+          ) : project ? (
+            <Delivery
+              key={project.id}
+              p={project}
+              open={() => go("/projects/" + project.id)}
+              stop={() => stop(project.id)}
+              close={() => select("")}
+              deck={() => fromResearch(project)}
             />
           ) : (
             <div className="ag-chips">
@@ -1063,7 +748,13 @@ export default function Agent({
             dir="auto"
             aria-label="رسالتك"
             rows={1}
-            placeholder={pending ? "اكتب ردك…" : "اكتب طلبك هنا…"}
+            placeholder={
+              project
+                ? "اطلب تعديل على المشروع…"
+                : pending || setup
+                  ? "اكتب ردك…"
+                  : "اكتب طلبك هنا…"
+            }
             value={text}
             onPaste={(e) => {
               if (!busy && e.clipboardData.files.length) {
