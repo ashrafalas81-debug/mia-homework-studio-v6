@@ -31,6 +31,7 @@ export function applyBrief(p: V6Project, b: Brief) {
       withSources: b.refs > 0,
       premium: false,
       hybrid: true,
+      webImages: !!b.webImages,
     };
     p.coverInfo = {
       presenter: student,
@@ -236,6 +237,8 @@ export function Setup({
               >
                 ملاحظات المتحدث · {b.notesOn ? "مفعلة" : "متوقفة"}
               </button>
+              <label><input type="checkbox" checked={!!b.webImages} onChange={e=>patch({webImages:e.target.checked})}/> صور إضافية من Wikimedia</label>
+              <small>الصور المدمجة تلقائية. تفعيل البحث يرسل كلمات من عناوين الشرائح لمكتبة الصور.</small>
               <button onClick={() => patch({ refs: b.refs ? 0 : 8 })}>
                 البحث عن مصادر علمية · {b.refs ? "مفعّل" : "متوقف"}
               </button>
@@ -403,6 +406,8 @@ export function Delivery({
           <span>
             {p.messages.at(-1)?.content.slice(0, 500).replace(/\*\*/g, "")}
           </span>
+          {slides && <small>الصور المضافة على الشرائح · {p.slides?.filter(s=>s.html.includes("data:image/")).length} من {p.slides?.length}
+          {p.slides?.some(s=>s.visualReview==="needs-image") && <> · راجع صور الشرائح {p.slides.flatMap((s,i)=>s.visualReview==="needs-image"?[i+1]:[]).join("، ")}</>}</small>}
           <details>
             <summary>فحص مبدئي قبل التنزيل</summary>
             {[inspect(parts || [], p), ...researchReview(p)].join("\n")}

@@ -42,7 +42,7 @@ type Candidate = { title: string; url: string; thumb: string; width: number; hei
 
 export function pickCandidates(json: any, query: string, exclude: string[] = []): Candidate[] {
   const pages = Object.values(json?.query?.pages || {}) as any[];
-  const words = query.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+  const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
   const out: Candidate[] = [];
   for (const p of pages) {
     const info = p?.imageinfo?.[0];
@@ -60,7 +60,9 @@ export function pickCandidates(json: any, query: string, exclude: string[] = [])
     const ratio = w / h;
     if (ratio > 3.2 || ratio < 0.3) continue;
     const hay = (title + ' ' + desc).toLowerCase();
-    const matched = words.filter(w2 => hay.includes(w2)).length;
+    if (!words.length) continue;
+    const tokens = new Set(hay.split(/[^\p{L}\p{N}]+/u));
+    const matched = words.filter(w2 => tokens.has(w2)).length;
     if (matched < Math.ceil(words.length / 2)) continue; // at least half the topic words (verified live: 10/12 relevant, 0 off-topic)
     let score = matched * 3;
     if (/diagram|illustration|anatomy|schematic|gray|openstax|blausen|servier|figure/i.test(hay)) score += 4;

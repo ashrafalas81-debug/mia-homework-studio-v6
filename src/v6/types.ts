@@ -33,11 +33,12 @@ export type DeckOptions = {
   withSources: boolean;
   premium: boolean;
   hybrid?: boolean;
+  webImages?: boolean;
   images?: { title: string; src: string; credit?: string }[];
 };
 
 export type DeckTheme = { bg: string; surface: string; text: string; muted: string; accent: string; accent2: string; headingFont: string; bodyFont: string };
-export type SlidePlan = { title: string; layout: string; keyMessage: string; content: string; custom: boolean; lockedTitle?: boolean; imageIndex?: number };
+export type SlidePlan = { art?: {src:string;credit:string}; title: string; layout: string; keyMessage: string; content: string; custom: boolean; lockedTitle?: boolean; imageIndex?: number };
 export type SlideState = { visualReview?: 'verified' | 'student' | 'needs-image' | 'not-required'; plan: SlidePlan; data?: SlideData; custom?: boolean; html: string; notes: string; status: 'waiting' | 'working' | 'done' | 'error'; error?: string };
 
 export type Cover = { student: string; university: string; faculty: string; course: string; professor: string; date: string };

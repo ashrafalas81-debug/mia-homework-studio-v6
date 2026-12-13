@@ -7,9 +7,10 @@ import type { AcademicSection, Source } from '../../shared/model';
 import { ref } from '../../shared/model';
 import { projectReferences, researchReview } from './researchReview';
 import { api } from '../store';
+import { assignIllustrations, publicQuery, matchesTitle } from './illustrations';
 import { fillImages } from './slides';
 import { visualPlan } from './visualPlan';
-import { curatedVisuals, embedCuratedImage, planetPortrait } from './curatedVisuals';
+import { embedCuratedImage } from './curatedVisuals';
 import { DEFAULT_STYLE, effectiveTheme, FONT_PAIRS, normalize, PALETTES, renderTemplate } from './templates';
 import { DEFAULT_DOC_STYLE, DEFAULT_FORMAT } from './docDesign';
 import { filesFor } from './exportFile';
@@ -198,15 +199,14 @@ async function drawSlide(p: V6Project, i: number) {
     data.userImage = await embedCuratedImage(chosen.src).catch(() => '');
     if (data.userImage) data.imageCredit = chosen.credit;
   }
-  const verifiedAsset = planetPortrait(s.plan.title) || (need.allowGray ? curatedVisuals(s.plan.title)[0] : undefined);
-  let review: SlideState['visualReview'] = data.userImage ? 'student' : need.required ? 'needs-image' : 'not-required';
-  if (!data.userImage && !data.hideImage && (p.dk?.imagery === 'photos' || p.dk?.imagery === 'mixed') && verifiedAsset && (!p.dk?.hybrid || p.dk.images === undefined)) {
-    const image = await embedCuratedImage(verifiedAsset.full).catch(() => '');
-    if (image) {
-      data.userImage = image;
-      data.imageCredit = verifiedAsset.credit;
-      if (data.layout !== 'cover') data.layout = 'image_points';
-      review = 'verified';
+  let review: SlideState['visualReview'] = data.userImage ? 'student' : need.required || s.plan.art ? 'needs-image' : 'not-required';
+  const asset = s.plan.art;
+  if (asset && !chosen && !data.userImage && !data.hideImage && data.items.length >= 2 && (data.items.length <= 4 || (data.items.length===5 && data.items.every(x=>x.text.length<=72 && x.title.length<=28))) &&
+      ['cards','checklist','steps','image_points','image_full','agenda'].includes(data.layout)) {
+    const src = asset.src.startsWith('/medical-visuals/') ? await embedCuratedImage(asset.src).catch(()=>'') : asset.src;
+    if (/^data:image\/(png|jpeg|webp);base64,/.test(src)) {
+      data.userImage=src; data.imageCredit=asset.credit;
+      data.layout='image_points'; review='verified';
     }
   }
   if (!data.userImage && ['image_points', 'image_full'].includes(data.layout)) {
@@ -241,7 +241,7 @@ async function fillBatch(ctx: Ctx, idx: number[], instruction?: string, freeOnly
       ...(instruction ? { instruction, current: idx.map(i => ({ ...p.slides![i].data, notes: p.slides![i].notes })) } : {}),
       referencesText: refsText(p),
     }, ctx.signal);
-    const res = dk.hybrid && !instruction ? await fill() : await retry(fill);
+    const res = await retry(fill);
     const current = ctx.get();
     const slides = idx.map((i, k): SlideState => {
       const { notes, ...content } = res.slides[k];
@@ -314,6 +314,24 @@ async function produce(ctx: Ctx, idx: number[], label: string, freeOnly = false)
   return pool(jobs, 4, async job => { await job(); done = ctx.get().slides!.filter((s, i) => idx.includes(i) && s.status === 'done').length; ctx.progress(`${label} ${done}/${idx.length}`); });
 }
 
+async function onlineArt(slides:SlideState['plan'][], signal:AbortSignal){
+  const jobs=slides.map((s,i)=>({s,i,q:publicQuery(s.title)}))
+    .filter(({s,q})=>q&&!s.art&&s.imageIndex===undefined&&!s.custom&&['cards','steps','image_points','checklist'].includes(s.layout))
+    .sort((a,b)=>Number(visualPlan(b.s).required)-Number(visualPlan(a.s).required)).slice(0,8);
+  const found:{i:number;art:{src:string;credit:string}}[]=[];
+  const seen=new Set<string>();
+  const stop=AbortSignal.any([signal,AbortSignal.timeout(10000)]);
+  await pool(jobs,2,async({i,q})=>{
+    if(stop.aborted)return;
+    const {image}=await api('images',{query:q,exclude:[...seen]},stop);
+    if(!image||seen.has(image.title)||!matchesTitle(q,image.title)||image.data.length>900000||
+       !/^data:image\/(png|jpeg);base64,/.test(image.data))return;
+    seen.add(image.title);
+    found.push({i,art:{src:image.data,credit:image.attribution}});
+  });
+  return found;
+}
+
 export async function runDeck(ctx: Ctx, freeOnly = false) {
   const dk = ctx.get().dk!;
   let sources: Source[] = ctx.get().sources;
@@ -347,6 +365,10 @@ export async function runDeck(ctx: Ctx, freeOnly = false) {
       ctx.say('مراجعة التصميم ما اكتملتش داخل الميزانية. هكمّل بالقوالب الموجودة. الصور المختارة تقدر تضيفها يدويًا.', 'progress');
     }
   }
+  const planned: SlideState['plan'][] = plan.slides;
+  if (dk.imagery !== 'diagrams' && (!dk.images || dk.images.length)) {
+    assignIllustrations(planned, (dk.images || []).map(im=>im.src));
+  }
   ctx.update(p => {
     p.title = plan.title; p.subtitle = plan.subtitle;
     p.theme = baseTheme(p); p.style = p.style || { ...DEFAULT_STYLE };
@@ -354,7 +376,14 @@ export async function runDeck(ctx: Ctx, freeOnly = false) {
   });
   const custom = plan.slides.filter((s: any) => s.custom).length;
   ctx.say(`خطة العرض جاهزة: **${plan.slides.length} شريحة**${custom ? `، منهم ${custom} برسومات مخصصة (Premium)` : ''}. ببدأ أكتب وأصمم…`, 'progress');
+  const additions = dk.webImages ? onlineArt(planned,ctx.signal) : Promise.resolve([]);
   const errors = await produce(ctx, plan.slides.map((_: unknown, i: number) => i), 'بصمم الشرايح…', freeOnly);
+  const extra = await additions;
+  ctx.signal.throwIfAborted();
+  if(extra.length){
+    ctx.update(p=>{for(const {i,art} of extra)p.slides![i].plan.art=art;});
+    await redraw(ctx,extra.map(x=>x.i));
+  }
   finishDeck(ctx, errors.length);
 }
 

@@ -171,7 +171,7 @@ ${d.imageQuery || d.userImage ? `<div class="r">${img(d.imageQuery, 456, 632, 28
     const n = Math.max(2, it.length);
     const tfs = fit(longest(it.map(i => i.title)), 25, 24, 19, c.bs);
     const bfs = fit(longest(it.map(i => i.text)), 20, n >= 4 ? 90 : 130, 15, c.bs);
-    const compact = n === 4 && c.n % 2 === 0;
+    const compact = n === 4 && c.n % 3 !== 0;
     return wrap(compact ? 'cd cd-compact' : 'cd', `.cd .g{display:grid;grid-template-columns:repeat(${n},minmax(0,1fr));gap:22px;align-items:stretch}
 .cd .c{padding:32px 28px;display:flex;flex-direction:column;gap:16px;position:relative;overflow:hidden;min-height:300px;max-height:450px}
 .cd .c:after{content:'';position:absolute;inset-inline-start:0;top:0;bottom:0;width:5px;background:linear-gradient(var(--accent),var(--accent2))}
@@ -180,6 +180,8 @@ ${d.imageQuery || d.userImage ? `<div class="r">${img(d.imageQuery, 456, 632, 28
 .cd-compact .ib{grid-row:span 2;align-self:center}
 .cd-compact .c:nth-child(2n){background:color-mix(in srgb,var(--accent2) 12%,var(--surface))}
 .cd-compact .c:nth-child(2n):after{background:var(--accent2)}
+.cd-compact .c:nth-child(3):after{background:var(--accent2)}
+.cd-compact .c:nth-child(4):after{background:var(--accent)}
 .cd .x{font-family:var(--hfont);font-weight:700;line-height:1.2}.cd .y{color:var(--muted);line-height:1.45}`,
       `${head(d, c)}<div class="body"><div class="g">${it.map(i => `<div class="c card"><div class="ib">${icon(i.icon, 30)}</div><div class="x clamp2" style="font-size:${tfs}px">${esc(i.title)}</div><div class="y clamp5" style="font-size:${bfs}px">${esc(i.text)}</div></div>`).join('')}</div></div>${foot(d, c)}`);
   },
@@ -189,11 +191,18 @@ ${d.imageQuery || d.userImage ? `<div class="r">${img(d.imageQuery, 456, 632, 28
     const n = Math.max(2, it.length);
     const tfs = fit(longest(it.map(i => i.title)), 24, 20, 18, c.bs);
     const bfs = fit(longest(it.map(i => i.text)), 19, n >= 5 ? 60 : 90, 14, c.bs);
-    return wrap('st', `.st .g{display:grid;grid-template-columns:repeat(${n},minmax(0,1fr));gap:18px;position:relative}
+    const rail = n<=4 && c.n%3!==0 && it.every(i=>i.text.length<=105 && i.title.length<=30) && c.bs<=1.05;
+    return wrap(rail?'st st-rail':'st', `.st .g{display:grid;grid-template-columns:repeat(${n},minmax(0,1fr));gap:18px;position:relative}
 .st .line{position:absolute;top:38px;inset-inline:60px;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--accent),var(--accent2));opacity:.35}
 .st .s{display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px;position:relative}
 .st .dot{width:80px;height:80px;border-radius:50%;display:grid;place-items:center;font-family:var(--hfont);font-weight:800;font-size:30px;color:var(--accent-ink,#fff);background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 0 0 8px var(--bg),0 14px 30px -10px var(--accent)}
 .st .c{padding:22px 18px;width:100%;min-height:210px}
+.st-rail .g{grid-template-columns:1fr;gap:8px}
+.st-rail .line{inset-inline-start:26px;top:30px;bottom:30px;width:3px;height:auto}
+.st-rail .s{flex-direction:row;text-align:start;gap:26px}
+.st-rail .dot{height:54px;width:54px;font-size:23px;flex:none}
+.st-rail .c{min-height:74px;padding:12px 22px;display:grid;align-items:center;grid-template-columns:29% 1fr;gap:24px;border-radius:12px}
+.st-rail .c .x{margin-bottom:0;color:var(--accent)}
 .st .x{font-family:var(--hfont);font-weight:700;line-height:1.2;margin-bottom:10px}.st .y{color:var(--muted);line-height:1.45}`,
       `${head(d, c)}<div class="body"><div class="g"><div class="line"></div>${it.map((i, k) => `<div class="s"><div class="dot">${k + 1}</div><div class="c card"><div class="x clamp2" style="font-size:${tfs}px">${esc(i.title)}</div><div class="y clamp5" style="font-size:${bfs}px">${esc(i.text)}</div></div></div>`).join('')}</div></div>${foot(d, c)}`);
   },
@@ -279,17 +288,25 @@ ${d.imageQuery || d.userImage ? `<div class="r">${img(d.imageQuery, 456, 632, 28
   },
 
   image_points(d, c) {
-    const it = d.items.slice(0, 4);
+    const it = d.items.slice(0, 5);
     const tfs = fit(longest(it.map(i => i.title)), 22, 24, 17, c.bs);
     const bfs = fit(longest(it.map(i => i.text)), 18, 80, 14, c.bs);
-    return wrap('ip', `.ip{flex-direction:row;padding:0}
-.ip .ph{width:520px;flex:none;position:relative}
+    return wrap(c.n%2?'ip':'ip ip-reverse', `.ip{flex-direction:row;padding:0}
+.ip.ip-reverse{flex-direction:row-reverse}
+.ip.ip-reverse .m{padding-inline:54px 34px}
+.ip.ip-reverse .foot{inset-inline:54px 560px}
+.ip .ph{width:520px;flex:none;position:relative;background:var(--bg);padding:32px 20px}
+.ip .ph img[src]{width:480px!important;height:656px!important;object-fit:contain;padding:16px;border-radius:24px!important}
+.ip .ph:has(img[src]):after{display:none}
 .ip .ph img,.ip .ph .imgph{width:520px!important;height:720px!important;border-radius:0!important}
 .ip .ph:after{pointer-events:none;content:'';position:absolute;inset:0;background:linear-gradient(${c.rtl ? 270 : 90}deg,transparent 95%,var(--bg))}
 .ip .m{min-width:0;flex:1;padding:40px 54px 44px 34px;display:flex;flex-direction:column}
 .ip .hd{margin-bottom:16px}
 .ip ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px}
 .ip li{display:flex;gap:16px;align-items:flex-start;padding:9px 14px}
+.ip li .ib{color:var(--accent)}
+.ip ul:has(li:nth-child(5)){gap:6px}
+.ip ul:has(li:nth-child(5)) li{padding:6px 12px}
 .ip .x{font-family:var(--hfont);font-weight:700;margin-bottom:4px}.ip .y{color:var(--muted);line-height:1.4}
 .ip .foot{inset-inline-start:560px}`,
       `<div class="ph">${img(d.imageQuery, 520, 720, 0, '', d.userImage)}</div><div class="m">${head(d, c)}<div class="body"><ul>${it.map(i => `<li class="card"><div class="ib" style="width:46px;height:46px;border-radius:13px">${icon(i.icon, 23)}</div><div><div class="x clamp1" style="font-size:${tfs}px">${esc(i.title)}</div><div class="y clamp2" style="font-size:${bfs}px">${esc(i.text)}</div></div></li>`).join('')}</ul></div></div>${foot(d, c)}`);
@@ -386,7 +403,7 @@ export function normalize(d: Partial<SlideData>): SlideData {
 
 export function renderTemplate(d: SlideData, n: number, total: number, style: DeckStyle, rtl: boolean, cover: CoverInfo, deckTitle = '') {
   const data = normalize(d);
-  const credit = data.userImage && data.imageCredit ? `<div class="mia-credit" style="position:absolute;left:16px;bottom:8px;font:400 10px system-ui;color:var(--muted);opacity:.8;max-width:640px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:50">Image: ${esc(data.imageCredit)}</div>` : '';
+  const credit = data.userImage && data.imageCredit ? `<div class="mia-credit" style="position:absolute;inset-inline-${data.layout==='image_points'&&n%2===0?'end':'start'}:26px;bottom:5px;font:400 11px system-ui;color:var(--text);background:var(--bg);padding:2px;max-width:468px;z-index:50">Image: ${esc(data.imageCredit)}</div>` : '';
   const custom = style.customCss ? `<style>${style.customCss}</style>` : '';
   return custom + R[data.layout](data, { n, total, ts: style.titleScale, bs: style.bodyScale, rtl, cover, deckTitle, showNumbers: style.showNumbers, cn: style.coverNameScale || 1, ct: style.coverTitleScale || 1 }).replace(/<\/section>\s*$/, credit + '</section>');
 }

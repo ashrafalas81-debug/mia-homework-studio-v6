@@ -64,7 +64,7 @@ async function xml(zip: JSZip, path: string) {
 const elements = (parent: Document | Element, ns: string, tag: string) =>
   Array.from(parent.getElementsByTagNameNS(ns, tag));
 
-async function slidePaths(zip: JSZip) {
+export async function slidePaths(zip: JSZip) {
   const presentation = await xml(zip, 'ppt/presentation.xml');
   const links = await xml(zip, 'ppt/_rels/presentation.xml.rels');
   const byId = new Map(Array.from(links.documentElement.children).map(node =>
@@ -146,7 +146,9 @@ export async function openOffice(file: File, format: Format, signal: AbortSignal
   const paths = isWord ? ['word/document.xml'] : await slidePaths(zip);
   if (paths.length > 150 || !paths.length) throw new Error('اختار عرض من شريحة واحدة لحد ١٥٠ شريحة.');
   const ns = isWord ? word : drawing;
+  const slideHeight = isWord ? 0 : Number(elements(await xml(zip,'ppt/presentation.xml'),slides,'sldSz')[0]?.getAttribute('cy'));
   const paragraphs = (doc: Document) => elements(doc, ns, 'p').filter(p =>
+    (!slideHeight || Number(p.closest('sp')?.getElementsByTagNameNS(drawing,'off')[0]?.getAttribute('y') || 0)<slideHeight) &&
     elements(p, ns, 't').length && !elements(p, ns, 'p').length);
   const units: Unit[] = [];
   for (const path of paths) {
@@ -166,6 +168,7 @@ export async function openOffice(file: File, format: Format, signal: AbortSignal
       const index = (isWord ? (change.unit-1)*groupSize : 0) + change.paragraph - 1;
       const anchor = paragraphs(doc)[index];
       if (change.action === 'replace') {
+        if (!anchor) throw Error('النص ده مش قابل للتعديل. اختار نص ظاهر داخل الشريحة.');
         const nodes = elements(anchor, ns, 't');
         const parts = replaceParts(nodes.map(n => n.textContent || ''), change.before, change.text);
         nodes.forEach((node, i) => {

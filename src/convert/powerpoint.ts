@@ -7,6 +7,12 @@ export async function renderPowerPoint(file: File, signal: AbortSignal) {
   if (!/\.pptx$/i.test(file.name) || file.size < 4 || file.size > pptxMaxBytes) {
     throw new Error('اختار ملف PPTX بحجم لحد ١٥ ميجا.');
   }
+  const local = await (await import('./imageDeck')).imageDeck(file,signal).catch(()=>undefined);
+  signal.throwIfAborted();
+  if(local){
+    const pdf=await openPdf(new File([local],'slides.pdf',{type:'application/pdf'}),signal,30*1024*1024);
+    return {blob:local,pdf,count:pdf.document.numPages};
+  }
   const session = await fetch('/api/convert/pptx-ticket', {
     method: 'POST', signal,
     headers: { ...await headers(), 'Content-Type': 'application/json' },

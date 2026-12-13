@@ -25,14 +25,24 @@ export async function convert({ file, text, format, first, last, palette, signal
   const name = filename(title);
   const report = (n: number) => progress('بجهّز الصفحة ' + n + '…');
   if (file && /\.pptx$/i.test(file.name)) {
+    if(format==='word-text'){
+      const {openOffice}=await import('../edit/office');
+      const {units}=await openOffice(file,'pptx',signal);
+      const empty=units.flatMap((u,i)=>u.join('').trim()?[]:[i+1]);
+      if(empty.length===units.length) throw Error('العرض صور بدون نص قابل للتحديد. اختار Word بالشكل الأصلي.');
+      const {Document,HeadingLevel,Paragraph,Packer}=await import('docx');
+      const children=units.flatMap((lines,i)=>[
+        new Paragraph({text:'Slide '+(i+1),heading:HeadingLevel.HEADING_1,pageBreakBefore:i>0}),
+        ...lines.map(text=>new Paragraph({text,bidirectional:/\p{Script=Arabic}/u.test(text)}))
+      ]);
+      const blob=await Packer.toBlob(new Document({sections:[{children}]}));
+      return {blob,name:name+'.docx',detail:empty.length?'شرائح بدون نص قابل للاستخراج: '+empty.join('، '):units.length+' شريحة'};
+    }
     const { renderPowerPoint, slidesToWord } = await import('./powerpoint');
     const { blob, pdf, count } = await renderPowerPoint(file, signal);
     try {
       if (format === 'pdf-original') return { blob, name: name + '.pdf', detail: count + ' صفحة' };
-      const pages = Array.from({ length: count }, (_, i) => i + 1);
-      const word = format === 'word-image'
-        ? await slidesToWord(pdf.document, signal, report)
-        : (await (await import('./pdf')).pdfToWord(pdf.document, pages, signal, report)).blob;
+      const word = await slidesToWord(pdf.document, signal, report);
       return { blob: word, name: name + '.docx', detail: count + ' شريحة من الأصل' };
     } finally {
       await pdf.close();

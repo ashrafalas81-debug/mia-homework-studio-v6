@@ -472,6 +472,32 @@ v6.post('/deck/plan', async c => {
       outline[0]?.layout === 'cover' && outline.at(-1)?.layout === 'closing') {
     return c.json({ title: o.topic, subtitle: '', slides: outline.map(({ number, ...slide }) => slide) });
   }
+  // Large decks use numbered slots. A short array used to discard the whole plan.
+  if(o.hybrid && o.slides >= 16 && c.env.MIA_MOCK_AI!=='true'){
+    const keys=Array.from({length:o.slides},(_,i)=>'s'+(i+1));
+    const details=JSON.stringify({topic:o.topic,brief:o.content.slice(0,6000),sources:o.sources.slice(0,8).map(s=>[s.title,String(s.abstract||'').slice(0,200)])});
+    const ask=async (ids:string[],previous:string[])=>ai(c,z.object(Object.fromEntries(ids.map(k=>[k,z.string()]))).strict(),
+      `Plan a ${o.slides}-slide ${o.language} lecture for ${o.audience}. Fill every requested slot. First slide cover, final slide closing. Each value must be "specific title | layout | one concrete teaching point". Up to 7 words in title and 17 in point. Vary layouts by meaning: cards for concepts, steps for sequences only, comparison for contrasts, cycle for loops, checklist for practice, image_points for structures. Use precise anatomical structure names in titles when relevant. Distinct learning objective per slide. No invented citations or numbers. Respect the brief and avoid repeats.`,
+      JSON.stringify({details,previous}),Math.max(1500,ids.length*95),'writer','low',undefined,.005,o.freeOnly);
+    const initial=await ask(keys,[]);
+    const seen=new Set<string>();
+    const parse=(raw:string,i:number)=>{
+      const [title,layout,...body]=String(raw||'').split('|').map(x=>x.trim());
+      const content=body.join(' ').trim();
+      if(!title||!content||seen.has(title.toLowerCase()))return null;
+      seen.add(title.toLowerCase());
+      const type=LayoutEnum.safeParse(layout);
+      return {title,content,keyMessage:content,custom:false,layout:i===0?'cover':i===o.slides-1?'closing':type.success&&['comparison','cycle','steps','cards','checklist','image_points','hierarchy','timeline'].includes(layout)?type.data:'cards'};
+    };
+    const slides=keys.map((k,i)=>parse(initial[k],i));
+    const missing=keys.filter((k,i)=>!slides[i]);
+    if(missing.length){
+      const repair=await ask(missing,slides.map(s=>s?.title||''));
+      keys.forEach((key,i)=>{if(!slides[i])slides[i]=parse(repair[key],i)});
+    }
+    if(slides.some(s=>!s))throw new AIError('INVALID_OUTPUT','Incomplete slide outline.',502);
+    return c.json({title:o.topic,subtitle:'',slides});
+  }
   const plan = await ai(c, DeckPlan,
     `Plan a ${o.slides}-slide presentation like a world-class medical educator. Exactly ${o.slides} slides: slide 1 layout=cover, last slide layout=closing (or checklist then closing). Story: hook → objectives (agenda) → core concepts → mechanism → application → evidence → a single take-home conclusion. Every slide must bring a distinct idea, example, or decision; do not add near-duplicate closing or summary slides. For a process prefer a timeline, steps or diagrams instead of decorative images.
 ${LAYOUT_GUIDE}

@@ -334,6 +334,7 @@ export default function FileEditor({back,seed}: {back: (file?:File) => void;seed
             <small>{plan?'اضغط على الصفحة عشان تختار ارتفاع الإضافة.':'إضافات الـPDF بتظهر كطبقة مرئية فوق الصفحة.'}</small>
           </> : <>
             <small>معاينة نصية · اختار الفقرة بالضغط عليها. راجع التنسيق النهائي في البرنامج الأصلي.</small>
+            {!lines.length && doc.format==="pptx" && <p>الشريحة دي مفيهاش نص قابل للتعديل. تقدر تضيف نص فوق الصورة، أو تعدّل المشروع الأصلي.</p>}
             <div className="ed-lines">{lines.map((text,i) =>
               <div key={i}><button dir="auto" disabled={!!plan || locked} aria-pressed={(plan?.paragraph ?? paragraph)===i+1}
                 onClick={() => setParagraph(i+1)}>{text || '—'}</button>

@@ -6,6 +6,7 @@
  */
 import type { DeckTheme, SlideState } from './types';
 import { api } from '../store';
+import { imageSource } from './illustrations';
 import { icon } from './templates';
 
 export const W = 1280, H = 720;
@@ -209,7 +210,8 @@ export async function exportPptx(title: string, slides: SlideState[], theme: Dec
     slide.addImage({ data, x: 0, y: 0, w: 13.333, h: 7.5 });
     // Hidden-to-the-eye but searchable title text for accessibility and slide sorter names.
     slide.addText(s.plan.title, { x: 0, y: 7.5, w: 13.333, h: 0.01, fontSize: 1, color: theme.bg.replace('#', '') });
-    if (s.notes) slide.addNotes(s.notes);
+    const source = s.visualReview==='verified' && s.plan.art ? imageSource(s.plan.art.src) : '';
+    if (s.notes || source) slide.addNotes([s.notes,source].filter(Boolean).join('\n\n'));
   }
   return (await pptx.write({ outputType: 'blob' })) as Blob;
 }

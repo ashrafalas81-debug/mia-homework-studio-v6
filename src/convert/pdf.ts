@@ -78,7 +78,7 @@ export async function pdfToWord(pdf: PDFDocumentProxy, pages: number[], signal: 
     }
   }
   signal.throwIfAborted();
-  if (empty.length === pages.length) throw new Error('الصفحات المختارة مفيهاش نص قابل للتحديد. لو الملف سكانر، جرّب تحويله إلى PowerPoint بنفس الشكل.');
+  if (empty.length === pages.length) throw new Error('الصفحات المختارة مفيهاش نص قابل للتحديد. اختار Word بالشكل الأصلي أو استخدم «قراءة النص» للصفحات المصوّرة.');
   const blob = await Packer.toBlob(new Document({ sections: [{ children }] }));
   return { blob, empty };
 }

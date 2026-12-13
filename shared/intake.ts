@@ -33,6 +33,7 @@ export const intake = z.object({
   output: z.enum(["pdf", "word", "both", "pptx"]),
   design: z.enum(["modern", "academic", "bold", "clinical"]),
   notesOn: z.boolean(),
+  webImages: z.boolean().optional(),
 });
 export type Brief = z.infer<typeof intake>;
 export function revise(b: Brief, message: string) {

@@ -20,7 +20,9 @@ export function visualPlan(slide: SlidePlan) {
     hint: 'رسم مُسمّى يوضح كل المعالم اللي الطالب مطلوب منه يحددها.',
     mode: 'image' as const, required: true, allowGray: false,
   };
-  const key = [slide.title, slide.keyMessage].filter(Boolean).join(' ');
+  const key = slide.title;
+  if (['comparison','steps','cycle','timeline','checklist'].includes(slide.layout) && /questions?|quiz|sequence|force couples|mechanics|review|أسئلة|مراجعة/i.test(key))
+    return {query:key,hint:'مخطط مناسب للمفهوم.',mode:'diagram' as const,required:false,allowGray:false};
   const match = topics.find(item => item.pattern.test(key));
   const query = match?.query || [slide.title, slide.keyMessage, 'educational illustration'].filter(Boolean).join(' ').slice(0, 110);
   if (match) return { query, hint: match.hint, mode: 'image' as const, required: true, allowGray: /glenohumeral|joint overview|joint capsule|brain anatomy/i.test(slide.title) };
