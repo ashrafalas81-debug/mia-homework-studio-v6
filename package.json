@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --import tsx server/dev.ts",
-    "build": "tsc --noEmit && vite build && node scripts/build.mjs",
+    "build": "node --import tsx scripts/agent-benchmark.mts && tsc --noEmit && vite build && node scripts/build.mjs",
     "test": "vitest run",
     "prebuild": "node scripts/build-file-studio.mjs"
   },
