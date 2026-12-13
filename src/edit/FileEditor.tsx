@@ -1,3 +1,4 @@
+import { applyBatch } from './batch';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../store';
 import { download, pdfWork } from '../files';
@@ -16,6 +17,9 @@ export default function FileEditor({back}: {back: () => void}) {
   const [doc, setDoc] = useState<DocumentData>();
   const [current, setCurrent] = useState(1);
   const [paragraph, setParagraph] = useState(1);
+  const clearing = useRef(false);
+  const [versions,setVersions] = useState<File[]>([]);
+  const [batch,setBatch] = useState<Proposal[]>([]);
   const [previous, setPrevious] = useState<File>();
   const [messages, setMessages] = useState<Message[]>([]);
   const [message, setMessage] = useState('');
@@ -41,6 +45,7 @@ export default function FileEditor({back}: {back: () => void}) {
 
   function cancelPlan() {
     setPlan(undefined);
+    setBatch([]);
     setPicture(undefined);
     setError('');
   }
@@ -71,14 +76,16 @@ export default function FileEditor({back}: {back: () => void}) {
     if (signal.aborted) { await next.pdf?.close(); return; }
     const title = next.units.flat().find(text => text.trim())?.trim().slice(0,85);
     const introduction = title ? 'أول نص قريته «'+title+'». ' : 'الملف مصوّر. اختار الصفحة اللي أقرأها مع طلبك. ';
+    clearing.current=false;
     setDoc(next);
     setStyle(initialStyle);
     setPage(undefined);
     setCurrent(Math.min(saved?.current ?? 1, next.units.length));
     setPrevious(saved?.previous);
+    setVersions(saved?.versions ?? (saved?.previous ? [saved.previous,...versions].slice(0,5) : []));
     setParagraph(1);
     setMessages(saved?.messages ?? [assistant(introduction+'إيه التعديل اللي عايزه؟')]);
-    setMessage('');
+    setMessage(saved?.draft ?? '');
     setAttachment(undefined);
     cancelPlan();
   }
@@ -94,10 +101,13 @@ export default function FileEditor({back}: {back: () => void}) {
 
   useEffect(() => {
     if (!doc) return;
-    const session: Session = { file: doc.file, previous, current, messages };
-    storage.then(db => db.put('workspace',session,'last')).then(() => setStorageWarning(''))
+    const session: Session = { versions, draft:message, file: doc.file, previous, current, messages };
+    const save = () => !clearing.current && storage.then(db => db.put('workspace',session,'last')).then(() => setStorageWarning(''))
       .catch(() => setStorageWarning('المتصفح مقدرش يحفظ الجلسة. نزّل النسخة قبل الخروج.'));
-  }, [doc,previous,current,messages]);
+    const timer = window.setTimeout(save,message ? 450 : 0);
+    window.addEventListener('pagehide',save);
+    return ()=>{clearTimeout(timer);window.removeEventListener('pagehide',save);};
+  }, [doc,previous,current,messages,versions,message]);
 
   useEffect(() => {
     if (!pdf) { setLoading(false); return; }
@@ -165,14 +175,16 @@ export default function FileEditor({back}: {back: () => void}) {
       if (evidence && evidence.text.length > 12000) throw new Error('ارفع الجزء المطلوب من التعليمات فقط، لحد ١٢٠٠٠ حرف.');
       const preview = pdf && page ? await toJpeg(page.canvas,1200) : undefined;
       if (evidence?.warnings.length) throw new Error(evidence.warnings.join(' '));
-      const response: Proposal = await api('v6/file-edit',{
+      const steps: Proposal[] = await api('v6/file-edit',{ batch:true,
         format, current, count: doc.units.length, message: request,
-        history: messages.slice(-12).map(m => ((m.user?'Student: ':'Editor: ')+m.text).slice(0,1600)),
+        history: messages.slice(-6).map(m => ((m.user?'Student: ':'Editor: ')+m.text).slice(0,1600)),
         content: contextFor(doc,current), attachment: evidence?.text || '', preview,
       },signal);
       signal.throwIfAborted();
+      const response = steps[0];
+      if (steps.length>1) setBatch(steps);
       if (!validateProposal(response,doc.format,doc.units.length)) throw new Error('حدّد الصفحة والتعديل بشكل أوضح.');
-      if (response.action !== 'answer') propose(response);
+      if (steps.length===1 && response.action !== 'answer') propose(response);
       const reply = response.action === 'answer'
         ? response.reply || 'ممكن توضّح سؤالك؟'
         : 'ده اقتراح للمعاينة. راجع التعديل، وبعدها اضغط «تطبيق التعديل».';
@@ -223,12 +235,18 @@ export default function FileEditor({back}: {back: () => void}) {
     </section>}
     {doc && <>
       <div className="ed-bar"><bdi>{doc.file.name}</bdi>{upload}
+        {!!versions.length && <select aria-label="استرجاع إصدار" value="" disabled={locked||!!plan||!!batch.length} onChange={e=>{
+          const file=versions[Number(e.target.value)];
+          if(file) run('باسترجع النسخة…',signal=>load(file,signal,{file,previous:doc.file,current,messages:[...messages,assistant('استرجعت الإصدار.')] }));
+        }}><option disabled value="">الإصدارات المحفوظة محليًا</option>{versions.map((v,i)=><option key={i} value={i}>قبل {i+1} تعديل · {new Date(v.lastModified).toLocaleString('ar-EG')}</option>)}</select>}
         {previous && <button disabled={locked || !!plan} onClick={() => run('برجّع النسخة…',signal =>
           load(previous,signal,{file:previous,current,messages:[...messages,assistant('رجّعت النسخة السابقة.')]})
         )}>تراجع عن آخر تعديل</button>}
         <button disabled={locked} onClick={() => {
           if (confirm('تمسح الجلسة المحفوظة من الجهاز؟')) run('بمسح الجلسة…',async () => {
-            await (await storage).delete('workspace','last');
+            clearing.current=true;
+            try {await (await storage).delete('workspace','last');} catch(e){clearing.current=false;throw e;}
+            setVersions([]);setMessage('');setMessages([]);
             setDoc(undefined); setPage(undefined); setPrevious(undefined); cancelPlan();
           });
         }}>مسح الجلسة</button>
@@ -237,7 +255,14 @@ export default function FileEditor({back}: {back: () => void}) {
         <section className="ed-chat">
           <div className="ed-history" ref={chat} aria-live="polite">{messages.map((m,i) =>
             <p dir="auto" key={i} className={m.user?'mine':''}>{m.text}</p>)}</div>
-          {!plan ? <>
+          {batch.length ? <div style={{overflow:'auto',maxHeight:'50vh'}}>
+            {batch.map((p,i)=><p key={i} dir="auto"><b>{names[doc.format]} {p.unit} · {p.action==='page'?'صفحة جديدة':p.action==='replace'?'استبدال':'إضافة'}</b><br/><del>{p.before}</del> {p.text}</p>)}
+            <button disabled={locked} className="primary" onClick={()=>run('بطبّق التعديلات…',async signal=>{
+              const file=await applyBatch(doc,batch,signal,setBusy);
+              await load(file,signal,{file,previous:doc.file,current,messages:[...messages,assistant('تم تطبيق '+batch.length+' تعديلات.')]});
+            })}>تطبيق التعديلات ({batch.length})</button>
+            <button disabled={locked} onClick={cancelPlan}>إلغاء</button>
+          </div> : !plan ? <>
             <textarea value={message} disabled={locked} maxLength={4000} rows={3} aria-label="طلب التعديل"
               onChange={e => setMessage(e.target.value)} placeholder="مثلاً، ضيف الأسماء من الصورة على الغلاف بنفس الترتيب"/>
             <div className="ed-row">

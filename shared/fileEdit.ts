@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const editRequest = z.object({
   format: z.enum(['pdf','docx','pptx','txt','md']),
+  batch: z.boolean().optional(),
   current: z.number().int().positive(),
   count: z.number().int().min(1).max(300),
   message: z.string().trim().min(1).max(4000),

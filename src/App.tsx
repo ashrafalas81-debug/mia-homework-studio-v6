@@ -1,3 +1,4 @@
+import Extras from './Extras';
 import { CloudBackup } from './v6/CloudBackup';
 import { BriefAudio } from './v6/BriefAudio';
 import { Steps } from './ui/Steps';
@@ -258,6 +259,7 @@ function Home({ go }: { go: (route: string) => void }) {
         <strong>{tool.title}</strong><small>{tool.desc}</small><span className="studio-tool-arrow" aria-hidden="true">←</span>
       </a>)}
     </section>
+    <Extras />
     <footer className="studio-signature" dir="ltr">Medical Intelligence Academy</footer>
   </main>;
 }
@@ -804,6 +806,7 @@ function Workspace({ p, back, send, busy, stop, toDeck, act }: { p: V6Project; b
       <header className="ws-bar">
         <button className="back" onClick={back} aria-label="رجوع">→</button>
         <div className="ws-title"><strong>{p.title}</strong><small>{deck ? `${p.slides?.length || p.dk?.slides} شريحة` : `${p.ro?.pages} صفحة · ${p.ro?.language === 'Arabic' ? 'عربي' : 'English'}`}</small></div>
+        <Extras p={p} act={act} busy={busy} />
         <Downloads p={p} busy={busy} />
       </header>
       <nav className="tabs">

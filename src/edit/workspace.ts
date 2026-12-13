@@ -8,7 +8,7 @@ export type DocumentData = {
   format: Format; file: File; units: Unit[]; office?: Office; pdf?: ReadPdf;
 };
 export type Message = { user: boolean; text: string };
-export type Session = { file: File; previous?: File; messages: Message[]; current: number };
+export type Session = { versions?: File[]; draft?: string; file: File; previous?: File; messages: Message[]; current: number };
 export const storage = openDB('homework-file-editor', 1, {
   upgrade(db) { db.createObjectStore('workspace'); },
 });
