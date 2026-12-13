@@ -14,8 +14,14 @@ it('applies the attached cover and separate references in one Egyptian Arabic ch
     progress: vi.fn(), signal: new AbortController().signal,
   };
   const image = 'data:image/jpeg;base64,AAAA';
+  const planner = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ steps: [
+    { action: 'cover_image', targets: [], imageIndex: 1, files: [] },
+    { action: 'references_page', targets: [], files: [] },
+    { action: 'pick_image', targets: [1], files: [] },
+  ] }));
   await handleMessage(ctx, 'ممكن تغير الكافر عشان ملوش علاقه بالموضوع وتخلي ال رفيرنسس ف مكان لوحدها؟ وتضيف بعض الصور، زي دي مثلا خليها كافر', null,
     [{ name: 'cover.jpg', image, text: '' }]);
+  planner.mockRestore();
   expect(project.coverImage).toBe(image);
   expect(project.docFormat?.referencesPage).toBe(true);
   expect(say.mock.calls[0][2]).toContain('pick_image:0');

@@ -1,3 +1,4 @@
+import { CloudBackup } from './v6/CloudBackup';
 import { BriefAudio } from './v6/BriefAudio';
 import { Steps } from './ui/Steps';
 import { HOMEWORK_LIMITS } from '../shared/v6Limits';
@@ -157,7 +158,11 @@ export default function App() {
   return (
     <div className="app" dir="rtl">
       {view.name === 'home' && <Home go={path => { setDeckOrigin(undefined); go(path); }} />}
-      {view.name === 'files' && <SavedFiles projects={[...store.map.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))} go={go} remove={store.remove} saveError={store.saveError} restore={list => list.forEach(p => { if (!store.map.has(p.id)) store.add(p); })} />}
+      {view.name === 'files' && <SavedFiles projects={[...store.map.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))} go={go} remove={store.remove} saveError={store.saveError} restore={list => list.forEach(p => {
+        const existing = store.map.get(p.id);
+        if (!existing) store.add(p);
+        else if (JSON.stringify(existing) !== JSON.stringify(p)) store.add({ ...p, id: uid() });
+      })} />}
       {view.name === 'review' && <main className="convert-page review-page">
         <nav className="convert-nav"><a href="/" onClick={event => follow(event, () => go('/'))}>الرئيسية</a></nav>
         <header className="convert-heading"><h1>راجع شغلي قبل التسليم</h1><p>قارن المسودة بتعليمات الدكتور واعرف إيه اللي ناقص.</p></header>
@@ -178,7 +183,15 @@ export default function App() {
         stop={() => jobs.current.get(project.id)?.abort()}
         send={(text, selected, attachments) => {
           store.update(project.id, p => { p.messages = [...p.messages, { id: uid(), role: 'user', content: text, at: now(), ...(attachments.length ? { attachments: attachments.map(a => a.name) } : {}) }]; });
-          run(project.id, ctx => handleMessage(ctx, text, selected, attachments));
+          run(project.id, async ctx => {
+            try { await handleMessage(ctx, text, selected, attachments); }
+            catch (error) {
+              if (ctx.signal.aborted || project.kind === 'deck') throw error;
+              const reason = (error as Error).message;
+              ctx.update(q => { q.lastError = reason; q.status = 'error'; });
+              ctx.say('التعديل ما اكتملش. المسودة السابقة موجودة. ' + reason, 'error');
+            }
+          });
         }}
         act={job => run(project.id, job)}
         toDeck={() => { setDeckOrigin(project.id); setView({ name: 'form', kind: 'deck' }); }} />}
@@ -269,7 +282,14 @@ function SavedFiles({ projects, go, remove, saveError, restore }: {
           ))}
         </section>
       )}
+      <CloudBackup projects={projects} restore={restore} />
       <section className="backup">
+        {projects.length > 0 && typeof navigator.canShare === 'function' && <button onClick={async () => {
+          const file = new File([JSON.stringify({ app: 'homework-studio', version: 6, projects })], 'Homework-backup.json', { type: 'application/json' });
+          if (!navigator.canShare({ files: [file] })) return backup(projects);
+          try { await navigator.share({ files: [file] }); }
+          catch (error) { if ((error as Error).name !== 'AbortError') backup(projects); }
+        }}>شارك نسخة من ملفاتي أو احفظها على Drive</button>}
         {projects.length > 0 && <button onClick={() => backup(projects)}>💾 نزّل نسخة احتياطية من ملفاتي</button>}
         <label>📂 رجّع نسخة احتياطية<input type="file" accept="application/json,.json" hidden onChange={async e => {
           const f = e.target.files?.[0]; e.target.value = '';
@@ -1322,11 +1342,12 @@ function Composer({ busy, deck, selected, clear, submit }: { busy: boolean; deck
   const go = () => {
     const t = text.trim() || (att.length ? (att.some(a => a.image) ? 'بص على الصورة دي' : 'استخدم الملف ده') : '');
     if (!t || busy || reading) return;
+    if (t.length > 4000) { alert('ارفع النص الطويل في ملف واكتب طلبك في ٤٠٠٠ حرف أو أقل.'); return; }
     if (att.some(file => file.text.length > HOMEWORK_LIMITS.chatAttachment)) {
       alert(`فيه مرفق أطول من ${HOMEWORK_LIMITS.chatAttachment.toLocaleString('en')} حرف. ابعت الجزء اللي عايز تعدّله.`);
       return;
     }
-    if (att.filter(file => file.image).length > 1) {
+    if (deck && att.filter(file => file.image).length > 1) {
       alert('ابعت صورة واحدة في الرسالة عشان تتقري مع طلبك.');
       return;
     }

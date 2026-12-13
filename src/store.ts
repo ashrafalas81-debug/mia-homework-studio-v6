@@ -104,9 +104,9 @@ export async function api(path: string, body: any, signal?: AbortSignal) {
     body: JSON.stringify(body),
     signal,
   });
-  const j = await r
-    .json()
-    .catch(() => ({ message: 'Unreadable server response.' }));
+  if (!r.headers.get('content-type')?.includes('json') && (r.redirected || r.status === 401 || r.headers.get('content-type')?.includes('html')))
+    throw new Error('افتح رابط التطبيق وسجّل الدخول من نفس المتصفح، وبعدين أعد إرسال الطلب.');
+  const j = await r.json().catch(() => { throw new Error('تعذّر قراءة ردّ السيرفر. أعد المحاولة.'); });
   if (!r.ok) {
     const arabic = typeof localStorage !== 'undefined' && localStorage.getItem('mia-lang') !== 'en';
     const messages: Record<string,string> = {

@@ -2,6 +2,7 @@
  * Orchestrates the three paths. Long jobs are broken into small parallel calls,
  * so the preview fills in live and nothing waits on one giant request.
  */
+import type { EditStep } from '../../server/v6';
 import type { AcademicSection, Source } from '../../shared/model';
 import { ref } from '../../shared/model';
 import { projectReferences, researchReview } from './researchReview';
@@ -20,6 +21,7 @@ export type Ctx = {
   say: (content: string, tone?: Msg['tone'], files?: string[]) => void;
   progress: (text: string) => void;
   signal: AbortSignal;
+  staging?: boolean;
 };
 
 const post = (path: string, body: any, signal?: AbortSignal) => api('v6/' + path, body, signal);
@@ -76,6 +78,11 @@ const slim = (s: Source) => ({ id: s.id, title: s.title, year: s.year, abstract:
 async function writeSection(ctx: Ctx, i: number, given: Source[], instruction?: string, edit?: { editRequest: string; editMaterials: { name: string; text: string }[] }) {
   const p = ctx.get();
   const previous = p.sections?.[i] as (AcademicSection & { keyPoint?: string }) | null | undefined;
+  if (instruction && previous) {
+    const cited = new Set([...previous.paragraphs, ...previous.tables].flatMap(item => item.sourceIds));
+    const keep = p.sources.filter(source => cited.has(source.id));
+    given = [...keep, ...given.filter(source => !cited.has(source.id))].slice(0, 40);
+  }
   const res = await retry(() => post('research/section', {
     options: p.ro, title: p.title, outline: p.outline!.map(o => o.heading), section: p.outline![i], index: i,
     ...edit,
@@ -89,9 +96,16 @@ async function writeSection(ctx: Ctx, i: number, given: Source[], instruction?: 
     } : {}),
   }, ctx.signal));
   ctx.signal.throwIfAborted();
+  if (!res.section?.paragraphs?.some((item: { text: string }) => item.text.trim()))
+    throw new Error('القسم رجع فاضي. جرّب تاني.');
+  if (previous && instruction && JSON.stringify([previous.heading, previous.paragraphs, previous.tables, previous.diagram]) ===
+      JSON.stringify([res.section.heading, res.section.paragraphs, res.section.tables, res.section.diagram]))
+    throw new Error('الرد رجّع نفس المحتوى. حدّد التغيير المطلوب.');
+  if (!previous && p.sections?.some(section => section?.id === res.section.id))
+    res.section.id = crypto.randomUUID();
   ctx.update(q => {
     const old = q.sections![i] as (AcademicSection & { figure?: Figure }) | null;
-    const figure = old?.figure ?? q.studentFigures?.[i];
+    const figure = old?.figure ?? (instruction ? undefined : q.studentFigures?.[i]);
     q.sections![i] = figure ? { ...res.section, figure } : res.section;
     if (old) delete q.citationReview?.[old.id];
     if (res.droppedCitations) (q.citationReview ??= {})[res.section.id] = res.droppedCitations;
@@ -378,8 +392,9 @@ export async function applyStyle(ctx: Ctx, fn: (p: V6Project) => void, label = '
 /* ───────────────────────── Chat edits ───────────────────────── */
 
 export function snapshot(ctx: Ctx, label: string) {
+  if (ctx.staging) return;
   ctx.update(p => {
-    p.history = [...(p.history || []).slice(-14), { label, sections: p.sections ? structuredClone(p.sections) : undefined, slides: p.slides ? structuredClone(p.slides) : undefined, style: p.style ? { ...p.style } : undefined, coverInfo: p.coverInfo ? { ...p.coverInfo } : undefined, extra: structuredClone({ docFormat: p.docFormat, docStyle: p.docStyle, cover: p.cover, coverStyle: p.coverStyle, coverImage: p.coverImage, logo: p.logo, title: p.title, ro: p.ro }) }];
+    p.history = [...(p.history || []).slice(-14), { label, sections: p.sections ? structuredClone(p.sections) : undefined, slides: p.slides ? structuredClone(p.slides) : undefined, style: p.style ? { ...p.style } : undefined, coverInfo: p.coverInfo ? { ...p.coverInfo } : undefined, extra: structuredClone({ outline: p.outline, sources: p.sources, citationReview: p.citationReview, studentFigures: p.studentFigures, docFormat: p.docFormat, docStyle: p.docStyle, cover: p.cover, coverStyle: p.coverStyle, coverImage: p.coverImage, logo: p.logo, title: p.title, ro: p.ro }) }];
   });
 }
 
@@ -458,59 +473,149 @@ async function editCover(ctx: Ctx, message: string, instruction: string) {
 export async function handleMessage(ctx: Ctx, message: string, selected: number | null, attachments: { name: string; text: string; image?: string }[] = []) {
   const p = ctx.get();
   const deck = p.kind === 'deck';
-  if (/^(كمل|كمّل|continue|resume|كمله|كملها)\s*$/i.test(message.trim())) return deck ? resumeDeck(ctx) : resumeResearch(ctx);
+  if ((deck || !p.outline?.length || p.sections?.some(section => !section)) && /^(كمل|كمّل|continue|resume|كمله|كملها)\s*$/i.test(message.trim())) return deck ? resumeDeck(ctx) : resumeResearch(ctx);
   if (/^(تراجع|ارجع|رجّع|رجع|رجعها|undo)(\s|$|[.!،])/i.test(message.trim())) return undo(ctx);
 
   const items = deck ? (p.slides || []).map(s => s.plan.title) : (p.outline || []).map(o => o.heading);
   if (!items.length) return ctx.say('الخطة لسه مكملتش. اكتب «كمّل» عشان تبدأ من المرحلة دي.');
   ctx.progress('بفهم طلبك…');
-  const history = p.messages.filter(m => m.tone !== 'progress').slice(-10).map(m => ({ role: m.role, content: m.content.slice(0, 1400) }));
+  const past = p.messages.at(-1)?.role === 'user' && p.messages.at(-1)?.content === message ? p.messages.slice(0, -1) : p.messages;
+  const history = past.filter(m => m.tone !== 'progress').slice(deck ? -10 : -24).map(m => ({ role: m.role, content: m.content.slice(0, 1400) }));
   const total = deck ? p.slides!.length : p.outline!.length;
   const finished = deck ? p.slides!.filter(s => s.status === 'done').length : p.sections!.filter(Boolean).length;
   const state = { status: p.status, progress: p.progress.slice(0, 200), lastError: (p.lastError || '').slice(0, 400), done: finished, total };
   const edit = { editRequest: message, editMaterials: attachments.map(({ name, text }) => ({ name, text })) };
   const image = attachments.find(a => a.image)?.image;
-  const coverRequested = /غلاف|كافر|\bcover\b/i.test(message);
-  const separateReferences = /مراجع|رفيرنس|ريفرنس|ريفيرنس|references/i.test(message) && /لوحد|منفصل|مستقل|separat|own page/i.test(message);
-  const bodyPictures = /ضيف.{0,25}(صور|صورة)|داخل البحث|جوه البحث|body images|add.{0,20}images/i.test(message);
-  const coverPhoto = coverRequested && /صور[هة]|الصو[ر]?ة|اشع[هة]|أشع[هة]|ملوش علاق|photo|image/i.test(message);
-  const replaceCover = coverRequested && (
-    (coverPhoto && /غي[ّ]?ر|بدل|بدّل|خل[ّ]?ي|حط|شيل|احذف|replace|change|use|remove/i.test(message)) ||
-    (!!image && /خل[ّ]?يها|خلي الصورة|use.{0,16}as|make.{0,16}cover/i.test(message))
-  );
-  if (!deck && (separateReferences || replaceCover)) {
-    const images = attachments.flatMap(file => file.image ? [file.image] : []);
-    snapshot(ctx, 'الغلاف والمراجع');
-    const changes = [];
-    if (replaceCover) {
-      ctx.update(q => { q.coverImage = images[0] ?? null; });
-      changes.push(images[0] ? 'الصورة المرفقة بقت غلاف البحث.' : 'استبدلت صورة الغلاف القديمة بغلاف بتصميم بسيط.');
-    }
-    if (separateReferences) {
-      ctx.update(q => { q.docFormat = { ...DEFAULT_FORMAT, ...q.docFormat, referencesPage: true }; });
-      changes.push(p.sources.length ? 'المراجع الموجودة هتبدأ في صفحة مستقلة في PDF وWord.' : 'ضبطت المراجع على صفحة مستقلة عند توفرها.');
-    }
-    const firstSection = p.sections?.findIndex(section => section && !/abstract|ملخص/i.test(section.heading)) ?? -1;
-    const fileButtons = ['premium_pdf', 'word'];
-    if (bodyPictures && firstSection >= 0) {
-      changes.push('لإضافة صورة مناسبة داخل البحث، اختارها من المكتبة أو ارفعها من جهازك.');
-      fileButtons.push('pick_image:' + firstSection);
-    }
+  if (message.length > 4000) throw new Error('الرسالة أطول من ٤٠٠٠ حرف. ارفع النص في ملف مع طلب مختصر.');
+  // Only short, unambiguous requests bypass planning. Compound messages always reach the planner.
+  if (!deck && /^(?:ابعت(?:لي)? |تحميل |نزّل )?(?:ال)?(?:pdf|word|ورد|بي دي اف)[.!؟ ]*$/i.test(message.trim()) && !attachments.length) {
     ctx.progress('');
-    return ctx.say(changes.join('\n'), 'success', fileButtons);
+    return ctx.say('اضغط للتحميل.', undefined, [/word|ورد/i.test(message) ? 'word' : 'premium_pdf']);
   }
-  const terms = message.toLowerCase().match(/[\p{L}]{3,}/gu) || [];
-  const excerpts = deck ? undefined : (p.sections || []).flatMap((section, i) => {
-    if (!section) return [];
-    const text = section.paragraphs.map(paragraph => paragraph.text).join(' ');
-    const target = (section.heading + ' ' + text).toLowerCase();
-    const score = (i === selected ? 50 : 0) + terms.filter(term => target.includes(term)).length;
-    return [{ heading: section.heading.slice(0, 200), text: text.slice(0, 1500), score }];
-  }).sort((a, b) => b.score - a.score).slice(0, 8).map(({ heading, text }) => ({ heading, text }));
-  const plan = await post('edit/understand', {
-    message, kind: p.kind, items, history, excerpts, selected: selected === null ? null : selected + 1, state,
-    files: filesFor(p), attachments: attachments.map(a => ({ name: a.name, text: a.text })), ...(image ? { image } : {}),
+  const excerpts = deck ? undefined : p.outline!.map((item, index) => {
+    const section = p.sections?.[index];
+    const figure = (section as { figure?: Figure } | null)?.figure;
+    const text = section ? [
+      ...(section.paragraphs ?? []).map(paragraph => paragraph.text),
+      ...(section.tables ?? []).map(table => JSON.stringify(table)),
+      figure ? '[Figure] ' + figure.caption : '',
+    ].join('\n') : '[EMPTY]';
+    return { heading: item.heading.slice(0, 200), text: text.slice(0, 16000) };
+  });
+  const context = deck ? undefined : {
+    title: p.title.slice(0, 400), brief: p.ro?.instructions || '', language: p.ro?.language || 'English',
+    headings: p.ro?.requiredHeadings || [], references: p.sources.slice(0, 40).map(source => source.title.slice(0, 300)),
+    cover: JSON.stringify(p.cover || {}).slice(0, 2000), hasCoverImage: !!p.coverImage,
+  };
+  let imageNumber = 0;
+  const response = await post('edit/understand', {
+    batch: !deck, context, message, kind: p.kind, items, history, excerpts,
+    selected: selected === null ? null : selected + 1, state,
+    files: filesFor(p), attachments: attachments.map(({ name, text, image }) => ({name, text: image ? '[Image ' + (++imageNumber) + ']' : text})), ...(image ? { image } : {}),
   }, ctx.signal);
+  if (deck) return executeStep(ctx, response, message, selected, image, edit);
+  if (!response.steps?.length) throw new Error('حدّث الصفحة عشان تكمل التعديل على الإصدار الجديد.');
+  return editResearch(ctx, response.steps, selected, attachments);
+}
+
+type Attachment = { name: string; text: string; image?: string };
+
+async function editResearch(ctx: Ctx, steps: EditStep[], selected: number | null, attachments: Attachment[]) {
+  const original = { ...ctx.get() };
+  const draft = structuredClone({ ...original, history: [] });
+  const order = draft.outline!.map((_, i) => i + 1);
+  const inserted = new Map<number, number>();
+  const images = attachments.flatMap(file => file.image ? [file.image] : []);
+  const reports: string[] = [];
+  const files = new Set<string>();
+  const requested = steps.flatMap(step => step.files);
+  const staged: Ctx = {
+    ...ctx,
+    staging: true,
+    get: () => draft,
+    update: fn => fn(draft),
+    say: (text, tone, buttons) => {
+      if (tone === 'error') throw new Error(text);
+      reports.push(text);
+      buttons?.forEach(button => files.add(button));
+    },
+  };
+  let changed = false;
+  for (const [index, step] of steps.entries()) {
+    ctx.signal.throwIfAborted();
+    ctx.progress(`بنفّذ طلبك · ${index + 1} من ${steps.length}`);
+    if (step.action === 'answer') {
+      reports.push(step.reply);
+      continue;
+    }
+    if (step.action === 'send_files') {
+      reports.push('اختار صيغة التحميل.');
+      (step.files.length ? step.files : filesFor(draft)).forEach(file => files.add(file));
+      continue;
+    }
+    const target = (number: number) => {
+      if (number === 0 && step.action === 'add') return 0;
+      const pos = order.indexOf(number);
+      if (pos < 0) throw new Error('القسم المطلوب اتشال أو رقمه غير صحيح.');
+      return pos + 1;
+    };
+    const targets = step.targets.map(target);
+    if (step.action === 'add') {
+      const anchor = step.targets[0] ?? original.outline!.length;
+      const last = inserted.get(anchor);
+      if (last !== undefined) targets[0] = order.indexOf(last) + 1;
+      inserted.set(anchor, -index - 1);
+    }
+    const image = images[(step.imageIndex || 1) - 1];
+    if (['add', 'revise', 'restyle', 'cover'].includes(step.action) && !step.instruction.trim())
+      throw new Error('محتاج تفاصيل أكتر عن التعديل المطلوب.');
+    if (step.action === 'references_page') {
+      draft.docFormat = { ...DEFAULT_FORMAT, ...draft.docFormat, referencesPage: true };
+      reports.push('المراجع في صفحة مستقلة عند توفرها.');
+    } else if (step.action === 'cover_image' || step.action === 'clear_cover_image') {
+      if (step.action === 'cover_image' && !image) throw new Error('ارفع صورة الغلاف مع الطلب.');
+      draft.coverImage = step.action === 'cover_image' ? image : null;
+      reports.push(draft.coverImage ? 'أضفت صورة الغلاف.' : 'شلت صورة الغلاف.');
+    } else {
+      if (step.action === 'remove' && (!targets.length || targets.length >= order.length))
+        throw new Error('حدّد الأقسام المطلوب حذفها وسيب قسم واحد على الأقل.');
+      if (step.action === 'insert_image' && (!image || targets.length !== 1 || !draft.sections?.[targets[0]-1]))
+        throw new Error('ارفع الصورة وحدّد قسم مكتوب عشان أضيفها.');
+      const action = step.action === 'insert_image' ? 'pick_image' : step.action;
+      const currentSelection = selected === null || !order.includes(selected + 1) ? null : target(selected + 1) - 1;
+      const edit = { editRequest: step.instruction, editMaterials: attachments.map(({ name, text }) => ({ name, text })) };
+      await executeStep(staged, { ...step, action, targets }, step.instruction, currentSelection,
+        step.action === 'insert_image' ? image : undefined, edit);
+      if (step.action === 'pick_image') continue;
+      if (action === 'add') order.splice(targets[0] ?? order.length, 0, -index-1);
+      if (action === 'remove') for (const n of targets.sort((a,b) => b-a)) order.splice(n-1, 1);
+    }
+    changed = true;
+  }
+  ctx.signal.throwIfAborted();
+  if (changed) {
+    if (ctx.get().history !== original.history || ctx.get().outline !== original.outline)
+      throw new Error('فيه تعديل أحدث. راجع النسخة الحالية واطلب التعديل تاني.');
+    if (draft.sections?.length !== order.length || draft.outline?.length !== order.length)
+      throw new Error('ترتيب الأقسام محتاج مراجعة. احتفظت بالمسودة السابقة.');
+    if (draft.ro && draft.sections?.every(Boolean)) reports.push(...researchReview(draft));
+    snapshot(ctx, 'تعديلات المحادثة');
+    ctx.update(project => {
+      const { history, messages, status, progress, updatedAt, ...document } = draft;
+      Object.assign(project, document);
+    });
+    if (!requested.length) files.add('premium_pdf');
+  }
+  ctx.progress('');
+  const buttons = requested.length ? [...new Set([...requested, ...[...files].filter(f => f.startsWith('pick_image:'))])] : [...files];
+  ctx.say(reports.join('\n'), changed ? 'success' : undefined, buttons);
+}
+
+async function executeStep(ctx: Ctx, plan: EditStep, message: string, selected: number | null,
+  image: string | undefined, edit: { editRequest: string; editMaterials: Attachment[] }) {
+  const p = ctx.get();
+  const deck = p.kind === 'deck';
+  const items = deck ? p.slides!.map(s => s.plan.title) : p.outline!.map(o => o.heading);
   if (plan.action === 'answer') { ctx.progress(''); return ctx.say(plan.reply); }
   if (plan.action === 'send_files') { ctx.progress(''); return ctx.say(plan.reply || 'الملفات جاهزة، دوس على الزرار اللي تحت:', 'success', plan.files?.length ? plan.files : filesFor(p)); }
   if (plan.action === 'cover') return editCover(ctx, message, plan.instruction);
@@ -532,7 +637,7 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
     }
     return ctx.say(`${plan.reply || 'اختار الصورة اللي تعجبك:'}\nدوس على الزرار، هتلاقي صور مرخّصة للموضوع، أو ارفع صورة من موبايلك.`, 'success', ['pick_image:' + t]);
   }
-  if (plan.action !== 'restyle') ctx.say(plan.reply);
+
   const targets: number[] = plan.targets.filter((n: number) => n >= 1 && n <= items.length).map((n: number) => n - 1);
 
   if (plan.action === 'remove') {
@@ -553,6 +658,7 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
   }
 
   if (plan.action === 'add') {
+    if (deck && items.length >= 50) throw new Error('العرض وصل لـ٥٠ شريحة. عدّل شريحة موجودة.');
     const after = Math.min(items.length, Math.max(0, plan.targets[0] ?? items.length));
     snapshot(ctx, 'إضافة');
     if (deck) {
@@ -564,9 +670,10 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
     } else {
       if (items.length >= 14) return ctx.say('البحث وصل لـ١٤ قسم. اختار قسم موجود عشان تضيف المحتوى جوّاه.', 'error');
       const words = Math.round((ctx.get().outline!.reduce((n, o) => n + o.words, 0) / ctx.get().outline!.length));
-      ctx.update(q => { q.outline!.splice(after, 0, { heading: plan.instruction.slice(0, 80), focus: plan.instruction.slice(0, 600), words }); q.sections!.splice(after, 0, null); });
+      ctx.update(q => { q.outline!.splice(after, 0, { heading: (plan.heading?.trim() || plan.instruction).slice(0, 200), focus: plan.instruction.slice(0, 600), words }); q.sections!.splice(after, 0, null); });
       ctx.progress('بكتب الجزء الجديد…');
-      await writeSection(ctx, after, distribute(ctx.get().sources, 1, 8)[0], plan.instruction, edit);
+      await writeSection(ctx, after, distribute(ctx.get().sources, 1, 12)[0], plan.instruction, edit);
+      ctx.update(q => { q.outline![after].heading = q.sections![after]!.heading.slice(0, 200); });
     }
     ctx.progress('');
     return ctx.say(`اتضاف ✅ في مكان رقم ${after + 1}.`, 'success');
@@ -580,7 +687,8 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
     ctx.update(q => { q.sources = r.sources; });
     const per = distribute(r.sources, p.outline!.length, 10);
     let done = 0;
-    await pool(p.outline!.map((_, i) => i), 4, async i => { await writeSection(ctx, i, per[i], plan.instruction || 'Integrate the additional sources and cite more of them.'); ctx.progress(`بدمج المراجع الجديدة… ${++done}/${p.outline!.length}`); });
+    const failures = await pool(p.outline!.map((_, i) => i), 4, async i => { await writeSection(ctx, i, per[i], plan.instruction || 'Integrate the additional sources and cite more of them.'); ctx.progress(`بدمج المراجع الجديدة… ${++done}/${p.outline!.length}`); });
+    if (failures.length) throw failures[0];
     return finishResearch(ctx, 0);
   }
 
@@ -663,6 +771,7 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
     : await pool(list, 4, async i => { await writeSection(ctx, i, distribute(ctx.get().sources, ctx.get().outline!.length)[i], plan.instruction, edit); ctx.progress(`بعدّل… ${++done}/${list.length}`); });
   if (deck && image && !errors.length) placeImage(ctx, [list[0]], image);
   ctx.progress('');
+  if (errors.length && !deck) throw errors[0];
   if (errors.length) ctx.say(`اتعدّل ${list.length - errors.length} من ${list.length}. الباقي وقف: ${(errors[0] as Error).message}`, 'error');
   else ctx.say(`اتعدّل ✅ ${deck ? 'شريحة' : 'جزء'} ${list.map(i => i + 1).join('، ')}. (اكتب "تراجع" لو عاوز النسخة القديمة)`, 'success');
 }
