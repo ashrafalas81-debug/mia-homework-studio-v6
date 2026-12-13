@@ -22,3 +22,12 @@ it('blocks requests for missing pages and unsupported changes before applying', 
   expect(validateProposal({...plan,action:'page'},'docx',5)).toBe(false);
   expect(validateProposal({...plan,action:'add',unit:6},'pdf',5)).toBe(false);
 });
+
+import {validEdits} from '../shared/fileEdit'
+it('blocks truncated serialized edits and partial batches before preview',()=>{
+ const request={format:'txt' as const,count:1,message:'استبدل Physics بـ Chemistry في أول سطر و Monday بـ Friday في تاني سطر'}
+ const first={action:'replace' as const,unit:1,paragraph:1,before:'Physics',text:'Chemistry',reply:''}
+ expect(validEdits([{...first,text:'Chemistry},{"'}],{...request,message:'replace'},true)).toBe(false)
+ expect(validEdits([first],request,true)).toBe(false)
+ expect(validEdits([first,{...first,paragraph:2,before:'Monday',text:'Friday'}],request,true)).toBe(true)
+})

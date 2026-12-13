@@ -1,6 +1,6 @@
 import {extraction} from '../shared/intake';
 import {decision,tasks} from '../shared/agent';
-import { editProposal, editRequest, validateProposal } from '../shared/fileEdit';
+import { editProposal, editRequest, validEdits } from '../shared/fileEdit';
 import { HOMEWORK_LIMITS } from '../shared/v6Limits';
 /**
  * MIA Homework Studio v6 API.
@@ -58,15 +58,17 @@ ${batch ? 'Return steps with 1 to 8 edits against ORIGINAL positions. Combine ad
 reply: concise Egyptian Arabic explanation or answer. Use answer for questions, ambiguous targets, or unsupported operations. For answer set text and before empty. If a single request includes a list of names, that is ONE addition. Preserve names exactly in order, one per line, omit numbering and status unless requested. Do not add labels. Do not translate names.
 unit: 1-based page, slide or Word/text group. Use current unless the request specifies a location. Cover = 1. paragraph: 1-based within unit. Use 1 if irrelevant. CONTEXT syntax [unit/paragraph]. The image, if present, is the CURRENT page only. Do not claim to have read unseen pages.
 add: PDF or PPTX overlay with new text only. DOCX/TXT/MD insert after paragraph. For Word cover names insert after title. page: PDF only, insert a new page AFTER unit. replace: DOCX/PPTX/TXT/MD only, before = exact existing contiguous substring of paragraph, text = replacement. For PDF editing existing text explain the available overlay or new page, never promise removal. No layout or image edits via chat. For text additions use the language requested or the document language. Never fabricate evidence or numbers. Use the latest pending suggestion for short approvals.`;
-  const env: Env = { ...c.env, OPENROUTER_FAST_MODEL: 'openai/gpt-4.1-mini', VISION_MODEL: 'openai/gpt-4.1-mini' };
   const schema = z.object({steps:z.array(editProposal)}).strict();
-  const steps = env.MIA_MOCK_AI === 'true'
-    ? [{ action:'add' as const,unit:request.current,paragraph:1,before:'',text:request.message,reply:'راجع الإضافة.' }]
-    : (await route(env, schema, SAFETY + '\n' + system, JSON.stringify(request), 2600, true,
-        c.get('userId'), c.req.raw.signal, fetch, true, preview, { role:'fast' })).data.steps;
-  const overlays = steps.filter(p=>p.action==='add' && ['pdf','pptx'].includes(request.format));
-  if (!steps.length || steps.length > (batch ? 8 : 1) || new Set(overlays.map(p=>p.unit)).size!==overlays.length ||
-      steps.some(p=>!validateProposal(p,request.format,request.count) || (steps.length>1 && p.action==='answer')))
+  const generate = async (retry:boolean)=>{
+    const env:Env={...c.env,OPENROUTER_FAST_MODEL:retry?'openai/gpt-4.1-mini':c.env.OPENROUTER_MODEL||DEFAULT_WRITER_MODEL,VISION_MODEL:'openai/gpt-4.1-mini'};
+    const rules='\nEach distinct substitution must be a separate object in steps. Only the literal replacement belongs in text. Set reply to an empty string for edits. Check that you included every requested change.'+(retry?' Prior output failed validation. Return a single answer asking for clarification if you cannot produce every edit.':'');
+    return (await route(env,schema,SAFETY+'\n'+system+rules,JSON.stringify(request),2600,true,c.get('userId'),c.req.raw.signal,fetch,true,preview,{role:'fast'})).data.steps;
+  };
+  let steps=c.env.MIA_MOCK_AI==='true'
+    ? [{action:'add' as const,unit:request.current,paragraph:1,before:'',text:request.message,reply:'راجع الإضافة.'}]
+    : await generate(false);
+  if(c.env.MIA_MOCK_AI!=='true'&&!validEdits(steps,request,batch))steps=await generate(true);
+  if(!validEdits(steps,request,batch))
     throw new AIError('INVALID_OUTPUT','حدّد الموضع والنص المطلوب بدقة.',422);
   const plan = batch ? steps : steps[0];
   return c.json(plan);
@@ -473,7 +475,7 @@ v6.post('/deck/plan', async c => {
   const plan = await ai(c, DeckPlan,
     `Plan a ${o.slides}-slide presentation like a world-class medical educator. Exactly ${o.slides} slides: slide 1 layout=cover, last slide layout=closing (or checklist then closing). Story: hook → objectives (agenda) → core concepts → mechanism → application → evidence → a single take-home conclusion. Every slide must bring a distinct idea, example, or decision; do not add near-duplicate closing or summary slides. For a process prefer a timeline, steps or diagrams instead of decorative images.
 ${LAYOUT_GUIDE}
-Select layouts by learning purpose. Favor labeled diagrams for spatial concepts, worked examples for calculations, comparisons or tables for related concepts, and uncluttered steps for mechanisms. Avoid repetitive card grids. Never use the same layout three times in a row; at least ${Math.max(2, Math.round(o.slides / 5))} visual layouts (stat, stats, chart, cycle, steps, timeline, comparison, image_points, image_full). Use numbers ONLY if they are in CONTENT or SOURCES.
+For short presentations of up to six slides, omit agenda slides and dedicate each body slide to distinct substantive content. Check scientific accuracy. Avoid absolute claims that do not hold for every stage. Select layouts by learning purpose. Favor labeled diagrams for spatial concepts, worked examples for calculations, comparisons or tables for related concepts, and uncluttered steps for mechanisms. Avoid repetitive card grids. Never use the same layout three times in a row; at least ${Math.max(2, Math.round(o.slides / 5))} visual layouts (stat, stats, chart, cycle, steps, timeline, comparison, image_points, image_full). Use numbers ONLY if they are in CONTENT or SOURCES.
 ${o.imagery === 'diagrams' ? 'Avoid image_points/image_full.' : o.imagery === 'photos' ? 'Use image_points or image_full for about a quarter of the slides.' : ''}
 For every slide: title (≤60 chars, specific), layout, keyMessage (one sentence), content (20–55 words: the facts, numbers, steps or comparisons this slide must teach, from CONTENT/SOURCES; mark source ids in [brackets]), custom=${o.premium ? `true ONLY for at most ${Math.max(2, Math.round(o.slides * 0.3))} slides whose idea needs a bespoke diagram that no layout expresses (e.g. an anatomical schematic, a mechanism pathway, a force diagram); false otherwise` : 'false'}.
 Language of all text: ${o.language}. Audience: ${o.audience}.`,

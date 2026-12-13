@@ -8,12 +8,17 @@ const tests=[
 if(!process.env.OPENROUTER_API_KEY || process.env.MIA_MOCK_AI==='true'||process.env.OPENROUTER_ENABLED!=='true'){
  console.log('MIA_BENCH disabled')
 }else{
- for(const [path,input] of tests){
+ const queue:any[]=tests.slice(1)
+ for(const [path,input] of queue){
  const start=Date.now()
  try{
  const r=await app.fetch(new Request('https://example.invalid/api/v6/'+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(26000)}),process.env)
  const j:any=await r.json()
- const sample=!r.ok?j.code:path==='deck/plan'?j.slides.map((s:any)=>[s.title,s.layout,s.keyMessage]):j
+ if(path==='deck/plan'&&r.ok){
+    queue.push(['deck/visual-plan',{slides:j.slides.map((s:any)=>s.title),images:[]}])
+    queue.push(['deck/fill',{slides:j.slides,audience:input.audience,language:'English',notes:true,imagery:'diagrams',deckTitle:j.title,hybrid:true}])
+ }
+ const sample=!r.ok?j.code:path==='deck/fill'?j.slides.map((s:any)=>[s.title,s.subtitle,s.items?.length,s.notes?.slice(0,100)]):path==='deck/plan'?j.slides.map((s:any)=>[s.title,s.layout,s.keyMessage]):j
  console.log('MIA_BENCH',JSON.stringify({path,status:r.status,ms:Date.now()-start,sample}).slice(0,1600))
  }catch{console.log('MIA_BENCH failed',path)}
  }
