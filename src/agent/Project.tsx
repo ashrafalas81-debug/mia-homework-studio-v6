@@ -116,13 +116,9 @@ export function Setup({
       : ["مقدمة", "المحاور الأساسية", "مناقشة", "خاتمة"];
   return (
     <div className="ag-setup">
-      <small>
-        {step + 1} / 4 · {deck ? "عرض تقديمي" : "بحث أو Assignment"} · تقدر ترد
-        في الشات
-      </small>
       {step === 0 && (
         <>
-          <b>ده المطلوب؟ عدّل أي تفصيلة قبل ما نكمّل.</b>
+          <b>تفاصيل {deck ? "العرض" : "البحث"}</b>
           {b.summary && <span>{b.summary}</span>}
           <label>
             العنوان
@@ -338,7 +334,7 @@ export function Setup({
             ? "تخطي بيانات الغلاف"
             : "التالي"}
       </button>
-      <div>
+      <div className="ag-nav">
         {step > 0 && (
           <button onClick={() => patch({ step: step - 1 })}>السابق</button>
         )}
@@ -375,7 +371,29 @@ export function Delivery({
       <b dir="auto">{p.title}</b>
       {p.status === "working" ? (
         <>
-          <span role="status">{p.progress || "بجهّز المشروع…"}</span>
+          <div className="ag-working" role="status">
+            <progress
+              aria-label="تقدم المشروع"
+              max={slides ? p.dk?.slides : p.outline?.length || 1}
+              value={
+                (slides
+                  ? p.slides?.filter((s) => s.status === "done").length
+                  : p.sections?.filter(Boolean).length) || undefined
+              }
+            />
+            <span>{p.progress || "بجهّز المشروع…"}</span>
+            {slides && p.slides?.length ? (
+              <small>
+                اكتمل {p.slides.filter((s) => s.status === "done").length} من{" "}
+                {p.slides.length} شرائح
+              </small>
+            ) : p.outline?.length ? (
+              <small>
+                اكتمل {p.sections?.filter(Boolean).length || 0} من{" "}
+                {p.outline.length} أقسام
+              </small>
+            ) : null}
+          </div>
           <button onClick={stop}>إيقاف</button>
         </>
       ) : p.status === "error" ? (
@@ -414,7 +432,7 @@ export function Delivery({
         </>
       )}
       <button onClick={open}>افتح المشروع</button>
-      <button onClick={close}>مهمة تانية</button>
+      {p.status !== "working" && <button onClick={close}>مهمة تانية</button>}
     </div>
   );
 }

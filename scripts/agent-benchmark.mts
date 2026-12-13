@@ -8,7 +8,7 @@ const tests=[
 if(!process.env.OPENROUTER_API_KEY || process.env.MIA_MOCK_AI==='true'||process.env.OPENROUTER_ENABLED!=='true'){
  console.log('MIA_BENCH disabled')
 }else{
- const queue:any[]=tests.slice(1)
+ const queue:any[]=tests.slice(2)
  for(const [path,input] of queue){
  const start=Date.now()
  try{

@@ -515,18 +515,20 @@ v6.post('/deck/fill', async c => {
   const b = FillReq.parse(await c.req.json());
   if (b.hybrid && !b.instruction && c.env.MIA_MOCK_AI !== 'true') {
     const compact = z.object({ slides: z.array(z.object({
-      subtitle: z.string(), rows: z.array(z.array(z.string())), notes: z.string(),
+      correctedTitle: z.string(), subtitle: z.string(), rows: z.array(z.array(z.string())), notes: z.string(),
     }).strict()) }).strict();
     const input = b.slides.map(s => ({ t: String(s.title || '').slice(0, 85), l: String(s.layout || 'cards'), c: String(s.content || '').slice(0, 230) }));
     const result = await ai(c, compact,
-      `Write one slide per input, in order, in ${b.language}. Keep facts from c. Use subtitle as a one-line takeaway. Rows: comparison = two rows [heading, point, point]; table = header then data (up to five rows); chart/stats/timeline = [heading, short text, supplied numerical or time value]; stat = first row [number, label] then teaching points; other body layouts = 2–4 rows [heading, short text]. Cover, section, closing need no rows. Never invent numbers or sources. ${b.notes ? 'Notes: one or two short presenter sentences.' : 'Notes: empty string.'}`,
+      `Write one slide per input, in order, in ${b.language}. Check t against c. If the title overstates or contradicts the evidence, give a precise correctedTitle (≤60 chars), else return an empty string. Keep facts from c. Check notes and questions for the same false assumptions. Use subtitle as a one-line takeaway. Rows: comparison = two rows [heading, point, point]; table = header then data (up to five rows); chart/stats/timeline = [heading, short text, supplied numerical or time value]; stat = first row [number, label] then teaching points; other body layouts = 2–4 rows [heading, short text]. Cover, section, closing need no rows. Never invent numbers or sources. ${b.notes ? 'Notes: one or two short presenter sentences.' : 'Notes: empty string.'}`,
       JSON.stringify(input), 2600, 'writer', 'low', undefined, .0023, b.freeOnly);
     if (result.slides.length !== input.length) throw new AIError('INVALID_OUTPUT', 'The writer returned the wrong number of slides.', 502);
     return c.json({ slides: input.map(({ t, l }, i) => {
       const layout = LayoutEnum.safeParse(l);
       const slide = blankSlide(layout.success ? layout.data : 'cards');
       const { subtitle, rows, notes } = result.slides[i];
-      slide.title = t; slide.subtitle = subtitle;
+      const correction = result.slides[i].correctedTitle.trim();
+      slide.title = !b.slides[i].lockedTitle && correction && correction.length <= 60 ? correction : t;
+      slide.subtitle = subtitle;
       if (slide.layout === 'table') [slide.headers, ...slide.rows] = rows.length ? rows : [[]];
       else if (slide.layout === 'comparison') [slide.left, slide.right] = [0, 1].map(j => ({
         title: rows[j]?.[0] || '', items: rows[j]?.slice(1) || [],
@@ -576,6 +578,8 @@ v6.post('/deck/visual-plan', async c => {
       return slide > 1 && slide < b.slides.length ? [{ image, slide }] : [];
     }).filter((item, i, all) => all.findIndex(candidate => candidate.slide === item.slide) === i), designs: [] });
   }
+  // For short decks the planner already supplied layouts. No image matching required.
+  if (!b.images.length && b.slides.length <= 6) return c.json({ images: [], designs: [] });
   const result = await ai(c, VisualDecisions,
     'Act as a presentation art director. Assign selected images by their labels only to clearly matching slides. Omit ambiguous matches. Image indices are zero-based; slide numbers are one-based. Use each image and each slide at most once. Never assign images to the cover or close. Suggest up to six layout changes where the title supports a specific instructional exhibit. Keep all titles and order. Never invent assets or data.',
     JSON.stringify(b), 440, 'designer', 'low', undefined, .0175);

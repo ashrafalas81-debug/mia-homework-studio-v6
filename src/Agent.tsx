@@ -97,6 +97,7 @@ export default function Agent({
       sessionStorage.setItem("mia:lastAgent", active);
     } catch {}
   }, [active]);
+  const [focus, focusOn] = useState<Task>();
   const [more, expand] = useState(false);
   const control = useRef<AbortController | null>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -110,12 +111,13 @@ export default function Agent({
     setLog((old) => [...old, { text, body, me }]);
   useEffect(() => {
     const el = panel.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [log, choices, busy, setup?.step, editor, more, active, project?.status]);
+    if (el) el.scrollTop = 0;
+  }, [log, choices, setup?.step, editor, active, project?.status]);
   useEffect(() => () => control.current?.abort(), []);
   function reset() {
     if (control.current) return;
     select("");
+    focusOn(undefined);
     setLog([]);
     attach([]);
     write("");
@@ -176,6 +178,10 @@ export default function Agent({
       return;
     }
     select("");
+    if (!pending) {
+      focusOn(undefined);
+      setLog([]);
+    }
     attach(fs);
     if (pending) {
       suggest([]);
@@ -245,10 +251,11 @@ export default function Agent({
       return;
     }
     if (setup && !chosen && message) {
+      setLog([]);
       say(message, undefined, true);
       write("");
       if (/^(إلغاء|الغاء|cancel)$/i.test(message)) {
-        configure(undefined);
+        leave();
         return;
       }
       if (
@@ -265,6 +272,8 @@ export default function Agent({
       } else configure(revise(setup, message));
       return;
     }
+    setLog([]);
+    focusOn(chosen || prev?.task || local(message));
     const prompt = [prev?.request, message].filter(Boolean).join("\n");
     const ctl = new AbortController();
     control.current = ctl;
@@ -339,6 +348,7 @@ export default function Agent({
         say(route?.question || "اختار الخطوة اللي محتاجها.");
         return;
       }
+      focusOn(task);
       const p: Pending = { task, ...prev, ...extra, request: prompt };
       const file = fs[0];
       if (
@@ -406,11 +416,7 @@ export default function Agent({
         }
         configure(brief);
         attach([]);
-        say(
-          brief.title
-            ? "راجع التفاصيل قبل ما أبدأ. تقدر تغيّر العنوان والعدد واللغة."
-            : "اكتب عنوان الموضوع هنا عشان نكمّل.",
-        );
+
         return;
       }
 
@@ -552,16 +558,58 @@ export default function Agent({
         />
       </Suspense>
     );
-  const actions = choices.length ? choices : options(recommend(files));
-  const empty = !log.length && !setup && !project;
+  const current = setup?.kind || project?.kind || pending?.task || focus;
+  const isolated = !!current || !!busy;
+  function leave(keep = false) {
+    if (control.current) return;
+    const saved = files;
+    reset();
+    if (keep && saved.length) {
+      attach(saved);
+      say("اختار المهمة التالية للملف.");
+    }
+  }
+  const actions = choices.length
+    ? choices
+    : isolated
+      ? []
+      : options(recommend(files));
+  const previous = () =>
+    setup && setup.step > 0
+      ? configure({ ...setup, step: setup.step - 1 })
+      : leave(!project);
+  const shown =
+    busy || project
+      ? []
+      : setup
+        ? log.filter((m) => !m.me).slice(-2)
+        : log.filter((m) => !m.me);
+  const working = project?.status === "working";
+  const steps = ["المطلوب", "الغلاف", "التنسيق", "المراجعة"];
+
+  const empty = !log.length && !isolated && !files.length;
   return (
-    <main className="ag" dir="rtl">
+    <main className={"ag" + (isolated ? " ag-focus" : "")} dir="rtl">
       <header>
-        <button onClick={() => go("/files")}>ملفاتي</button>
-        <b dir="ltr">My Homework</b>
-        <button disabled={!!busy} onClick={reset} aria-label="محادثة جديدة">
-          ＋ جديد
-        </button>
+        {isolated ? (
+          <>
+            <button aria-label="رجوع" disabled={!!busy} onClick={previous}>
+              → رجوع
+            </button>
+            <b>{current ? names[current] : "تنفيذ الطلب"}</b>
+            <button disabled={!!busy} onClick={reset}>
+              الرئيسية
+            </button>
+          </>
+        ) : (
+          <>
+            <button onClick={() => go("/files")}>ملفاتي</button>
+            <b dir="ltr">My Homework</b>
+            <button disabled={!!busy} onClick={reset} aria-label="محادثة جديدة">
+              ＋ جديد
+            </button>
+          </>
+        )}
       </header>
       <div className="ag-scroll" ref={panel}>
         <div className={"ag-stream" + (empty ? " ag-empty" : "")}>
@@ -574,23 +622,41 @@ export default function Agent({
               <p>اكتب المطلوب أو ابعت صورة تعليمات الدكتور.</p>
             </section>
           )}
-          {log.map((m, i) => (
+          {setup && !busy && (
+            <ol className="ag-steps" aria-label="مراحل المهمة">
+              {steps.map((s, i) => (
+                <li
+                  key={s}
+                  aria-current={i === setup.step ? "step" : undefined}
+                  className={i < setup.step ? "done" : ""}
+                >
+                  <span>{i < setup.step ? "✓" : i + 1}</span>
+                  {s}
+                </li>
+              ))}
+            </ol>
+          )}
+          {shown.map((m, i) => (
             <div key={i} className={m.me ? "ag-me" : "ag-reply"}>
               <div dir="auto">{m.text}</div>
               {m.body}
             </div>
           ))}
           {busy ? (
-            <div role="status">
+            <div role="status" className="ag-working">
+              <progress aria-label="جارٍ التنفيذ" />
               {busy}{" "}
               <button onClick={() => control.current?.abort()}>إيقاف</button>
             </div>
           ) : setup ? (
             <Setup
               b={setup}
-              set={configure}
+              set={(b) => {
+                setLog([]);
+                configure(b);
+              }}
               launch={launch}
-              cancel={() => configure(undefined)}
+              cancel={() => leave()}
               advanced={() =>
                 advanced({
                   kind: setup.kind,
@@ -609,7 +675,7 @@ export default function Agent({
               p={project}
               open={() => go("/projects/" + project.id)}
               stop={() => stop(project.id)}
-              close={() => select("")}
+              close={() => leave()}
               deck={() => fromResearch(project)}
             />
           ) : (
@@ -619,12 +685,13 @@ export default function Agent({
                   {label}
                 </button>
               ))}
-              {!choices.length && !pending && (
+              {!isolated && !choices.length && !pending && (
                 <button onClick={() => expand(!more)}>
                   {more ? "أقل" : "المزيد ⋯"}
                 </button>
               )}
               {more &&
+                !isolated &&
                 !choices.length &&
                 options(
                   (
@@ -643,22 +710,16 @@ export default function Agent({
                     {l}
                   </button>
                 ))}
-              {pending && (
-                <button
-                  onClick={() => {
-                    wait(undefined);
-                    suggest([]);
-                    say("اختار خطوة تانية.");
-                  }}
-                >
-                  تغيير المهمة
+              {isolated && !pending && !choices.length && files.length > 0 && (
+                <button onClick={() => leave(true)}>
+                  استخدم الملف في مهمة تانية
                 </button>
               )}
             </div>
           )}
         </div>
       </div>
-      <footer>
+      <footer hidden={working || !!busy}>
         {files.length > 0 && (
           <div className="ag-files">
             {files.map((f, i) => (
@@ -693,7 +754,7 @@ export default function Agent({
             ))}
           </div>
         )}
-        {menu && (
+        {menu && !project && (
           <div className="ag-menu">
             <button onClick={() => camera.current?.click()}>الكاميرا</button>
             <button onClick={() => photos.current?.click()}>
@@ -738,6 +799,7 @@ export default function Agent({
         <div className="ag-box">
           <button
             disabled={!!busy}
+            hidden={!!project}
             aria-label="إرفاق"
             aria-expanded={menu}
             onClick={() => toggle(!menu)}
@@ -757,7 +819,7 @@ export default function Agent({
             }
             value={text}
             onPaste={(e) => {
-              if (!busy && e.clipboardData.files.length) {
+              if (!project && !busy && e.clipboardData.files.length) {
                 e.preventDefault();
                 add(Array.from(e.clipboardData.files));
               }
@@ -783,7 +845,7 @@ export default function Agent({
             ↑
           </button>
         </div>
-        <small>Medical Intelligence Academy</small>
+        {!isolated && <small>Medical Intelligence Academy</small>}
       </footer>
     </main>
   );

@@ -265,3 +265,186 @@
     font-size: 13px;
   }
 }
+
+/* Keep the active task in a single scroll area above the composer. */
+.ag {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ag [hidden] {
+  display: none !important;
+}
+.ag-focus {
+  background: #f5f8f9;
+}
+.ag-focus header {
+  padding-block: 12px;
+  border-bottom: 1px solid #e0e9eb;
+}
+.ag-focus header b {
+  font-size: 16px;
+}
+.ag-focus header button {
+  font-weight: 600;
+  font-size: 13px;
+}
+.ag-focus .ag-stream,
+.ag-focus footer {
+  max-width: 660px;
+  min-width: 0;
+}
+.ag-focus .ag-stream {
+  gap: 14px;
+  padding-block: 18px 28px;
+}
+.ag-focus .ag-setup,
+.ag-focus .ag-reply {
+  border: 1px solid #dfe8e9;
+  border-radius: 20px;
+  background: white;
+  padding: clamp(15px, 3vw, 24px);
+  box-shadow: 0 6px 22px #1b444807;
+}
+.ag-focus .ag-setup {
+  gap: 14px;
+}
+.ag-focus .ag-setup > b {
+  font-size: 19px;
+  line-height: 1.6;
+}
+.ag-focus .ag-setup label {
+  font-weight: 700;
+  gap: 4px;
+  font-size: 13px;
+  min-width: 0;
+}
+.ag-focus .ag-setup :is(textarea, input, select) {
+  border-radius: 11px;
+  background: #fbfcfd;
+  padding: 9px 12px;
+  font-weight: 400;
+  font-size: 16px;
+}
+.ag-focus :is(textarea, input, select):focus-visible {
+  outline: 2px solid #0f8880;
+  outline-offset: 1px;
+}
+.ag-focus .ag-box textarea:focus {
+  outline: 0;
+}
+.ag-focus .ag-primary {
+  width: 100%;
+  min-height: 46px;
+  border-radius: 13px;
+  font-size: 15px;
+}
+.ag-focus .ag-box button {
+  width: 42px;
+  min-height: 42px;
+  border-radius: 50%;
+  font-size: 24px;
+}
+.ag-focus .ag-setup > div {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.ag .ag-steps {
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 0;
+  list-style: none;
+}
+.ag-steps li {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  color: #637580;
+  font-size: 12px;
+  position: relative;
+}
+.ag-steps li:not(:last-child):after {
+  content: "";
+  height: 2px;
+  background: #d9e4e6;
+  position: absolute;
+  top: 14px;
+  right: calc(50% + 19px);
+  width: calc(100% - 38px);
+}
+.ag-steps span {
+  display: grid;
+  place-items: center;
+  background: #e5ecee;
+  border-radius: 50%;
+  width: 30px;
+  height: 30px;
+  font:
+    600 13px Inter,
+    sans-serif;
+}
+.ag-steps [aria-current] {
+  color: #096d67;
+  font-weight: 700;
+}
+.ag-steps [aria-current] span {
+  background: #096d67;
+  color: white;
+  box-shadow: 0 0 0 4px #d4f2ec;
+}
+.ag-steps .done span,
+.ag-steps li.done:after {
+  background: #bde7dc;
+  color: #08554e;
+}
+.ag .ag-nav {
+  justify-content: space-between;
+}
+.ag .ag-nav button {
+  border: 0;
+  padding: 5px 8px;
+}
+.ag .ag-working,
+.ag .ag-setup > .ag-working {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 16px;
+  padding: 22px 4px;
+}
+.ag-working progress {
+  width: min(85%, 360px);
+  height: 9px;
+  accent-color: #09786e;
+}
+.ag-focus .ag-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: 10px;
+}
+.ag-focus .ag-chips button {
+  border-radius: 14px;
+  min-height: 52px;
+}
+.ag-focus footer {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+.ag-focus .ag-files span {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+}
+.ag-focus .ag-files bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ag-focus .ag-reply button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  margin-inline: 0;
+}
+.ag-focus .ag-setup details[open] {
+  max-height: none;
+}
+.ag-focus .ag-setup small[role="alert"] {
+  color: #a73c2c;
+}
