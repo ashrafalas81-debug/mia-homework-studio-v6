@@ -44,7 +44,7 @@ it('applies approved changes to original section numbers and undoes them as a un
   const { project, ctx, say } = projectContext();
   const before = structuredClone(project.sections);
   const calls = plan([{ action: 'cover_image', imageIndex: 1 }, { action: 'references_page' },
-    { ...add, targets: [1] }, { action: 'revise', targets: [2] }, { action: 'send_files', files: ['premium_pdf'] }]);
+    { ...add, targets: [2] }, { action: 'revise', targets: [2] }, { action: 'send_files', files: ['premium_pdf'] }]);
   await handleMessage(ctx, 'اوكي نفذ', null, [{ name: 'image.jpg', image: 'photo', text: '' }]);
   expect(calls).toHaveLength(3);
   expect(project.sections?.map(section => section?.heading)).toEqual(['Introduction', add.heading, 'Conclusion']);
@@ -74,4 +74,11 @@ it('routes batch plans through the server and rejects out-of-range targets', asy
   }), { ALLOW_LOCAL_MODE:'true', MIA_MOCK_AI:'true' });
   expect((await (await request('عدّل الجزء 1')).json() as any).steps[0].action).toBe('revise');
   expect((await request('عدّل الجزء 7')).status).toBe(422);
+});
+
+it('places an explicitly requested addition before the conclusion even if the planner chose the end', async () => {
+  const { project, ctx } = projectContext();
+  plan([{ ...add, targets: [2] }]);
+  await handleMessage(ctx, 'ضيف قبل الخاتمة قسم جديد عن نقاط القوة والقيود', null);
+  expect(project.sections?.map(s => s?.heading)).toEqual(['Introduction', add.heading, 'Conclusion']);
 });

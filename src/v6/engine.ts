@@ -108,6 +108,7 @@ async function writeSection(ctx: Ctx, i: number, given: Source[], instruction?: 
     const figure = old?.figure ?? (instruction ? undefined : q.studentFigures?.[i]);
     q.sections![i] = figure ? { ...res.section, figure } : res.section;
     if (old) delete q.citationReview?.[old.id];
+    if (instruction) q.outline![i].heading = res.section.heading.slice(0, 200);
     if (res.droppedCitations) (q.citationReview ??= {})[res.section.id] = res.droppedCitations;
   });
 }
@@ -515,7 +516,20 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
   }, ctx.signal);
   if (deck) return executeStep(ctx, response, message, selected, image, edit);
   if (!response.steps?.length) throw new Error('حدّث الصفحة عشان تكمل التعديل على الإصدار الجديد.');
-  return editResearch(ctx, response.steps, selected, attachments);
+  const steps: EditStep[] = response.steps;
+  const additions = steps.filter(step => step.action === 'add');
+  // The planner sometimes returns the conclusion number as an "after" index.
+  // Resolve explicit placement against the original headings before any mutation.
+  if (additions.length === 1) {
+    const approved = /^(?:ايو[اه]|أيو[اه]|تمام|اوكي|أوكي|نف[ّ]?ذ|كم[ّ]?ل|ok|yes|go ahead|proceed|[ !.،])+$/i.test(message.trim());
+    const placement = approved ? history.slice(-2).map(m => m.content).join(' ') : message;
+    if (/قبل\s+(?:قسم\s+)?(?:ال)?(?:خاتم[هة]|خلاص[هة])|before\s+(?:the\s+)?conclusions?\b/i.test(placement)) {
+      const conclusion = items.findIndex(heading => /\bconclusions?\b|خاتم[هة]|خلاص[هة]/i.test(heading));
+      if (conclusion < 0) throw new Error('مش لاقي الخاتمة. حدّد رقم الجزء اللي أضيف قبله.');
+      additions[0].targets = [conclusion];
+    }
+  }
+  return editResearch(ctx, steps, selected, attachments);
 }
 
 type Attachment = { name: string; text: string; image?: string };
@@ -673,10 +687,10 @@ async function executeStep(ctx: Ctx, plan: EditStep, message: string, selected: 
       ctx.update(q => { q.outline!.splice(after, 0, { heading: (plan.heading?.trim() || plan.instruction).slice(0, 200), focus: plan.instruction.slice(0, 600), words }); q.sections!.splice(after, 0, null); });
       ctx.progress('بكتب الجزء الجديد…');
       await writeSection(ctx, after, distribute(ctx.get().sources, 1, 12)[0], plan.instruction, edit);
-      ctx.update(q => { q.outline![after].heading = q.sections![after]!.heading.slice(0, 200); });
     }
     ctx.progress('');
-    return ctx.say(`اتضاف ✅ في مكان رقم ${after + 1}.`, 'success');
+    const label = deck ? 'الشريحة' : 'قسم «' + ctx.get().sections![after]!.heading + '»';
+    return ctx.say(`أضفت ${label} في مكان رقم ${after + 1}.`, 'success');
   }
 
   if (plan.action === 'more_sources') {
