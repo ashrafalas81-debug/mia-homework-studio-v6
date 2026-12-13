@@ -10,10 +10,10 @@ const legacy: Record<Conversion, string> = {
   'pdf-to-powerpoint': 'pdf', 'powerpoint-to-file': 'pptx',
 };
 
-export default function ConvertPage({ tool, go }: { tool?: Conversion; generate: boolean; go: (path: string) => void }) {
+export default function ConvertPage({ initial,tool, go }: {initial?:File; tool?: Conversion; generate: boolean; go: (path: string) => void }) {
   const [step, setStep] = useState(0);
   const [mode, setMode] = useState<'file' | 'text'>('file');
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFile] = useState<File | null>(initial||null);
   const [text, setText] = useState('');
   const [format, setFormat] = useState<Format>();
   const [palette, setPalette] = useState<Palette>('university');

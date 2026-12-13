@@ -13,7 +13,7 @@ const initialStyle = { top: 65, size: 16, color: '#122e49' };
 const assistant = (text: string) => ({ user: false, text });
 const names = { pdf:'صفحة', pptx:'شريحة', docx:'مجموعة فقرات', txt:'مجموعة سطور', md:'مجموعة سطور' };
 
-export default function FileEditor({back}: {back: () => void}) {
+export default function FileEditor({back,seed}: {back: (file?:File) => void;seed?:{file:File;request:string}}) {
   const [doc, setDoc] = useState<DocumentData>();
   const [current, setCurrent] = useState(1);
   const [paragraph, setParagraph] = useState(1);
@@ -92,6 +92,11 @@ export default function FileEditor({back}: {back: () => void}) {
 
   useEffect(() => {
     run('بفتح المحرر…', async signal => {
+      if(seed){
+        await load(seed.file,signal)
+        if(!signal.aborted)setMessage(seed.request)
+        return
+      }
       const saved: Session | undefined = await storage.then(db => db.get('workspace','last')).catch(() => undefined);
       if (saved && !signal.aborted) await load(saved.file, signal, saved);
     });
@@ -167,6 +172,13 @@ export default function FileEditor({back}: {back: () => void}) {
     setPlan(next);
   }
 
+  const pending=useRef(!!seed?.request)
+  useEffect(()=>{
+    if(pending.current && doc && message && !locked && (!pdf || page)){
+      pending.current=false
+      ask()
+    }
+  },[doc,message,locked,page,pdf])
   function ask() {
     if (!doc || !message.trim() || locked) return;
     const request = message.trim();
@@ -219,7 +231,7 @@ export default function FileEditor({back}: {back: () => void}) {
   </label>;
 
   return <main className="ed">
-    <header><button onClick={back}>→ الرئيسية</button><h1>عدّل ملفك</h1>
+    <header><button onClick={()=>back(doc?.file)}>→ {seed?"للشات":"الرئيسية"}</button><h1>عدّل ملفك</h1>
       {doc && <button className="primary" disabled={locked || !!plan} onClick={() =>
         download(doc.file,doc.file.name.replace(/(\.[^.]+)$/,'-edited$1'))}>تنزيل نسخة ↓</button>}</header>
     {error && <p className="ed-error" role="alert">{error}</p>}

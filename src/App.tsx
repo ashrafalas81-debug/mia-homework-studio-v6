@@ -1,3 +1,4 @@
+import Agent,{type Seed} from './Agent';
 import Extras from './Extras';
 import { CloudBackup } from './v6/CloudBackup';
 import { BriefAudio } from './v6/BriefAudio';
@@ -103,6 +104,7 @@ function useProjects() {
 
 export default function App() {
   const store = useProjects();
+  const [seed,setSeed]=useState<Seed|File>();
   const [deckOrigin, setDeckOrigin] = useState<string>();
   const [view, setLocation] = useState(() => readView(window.location.pathname));
   const go = useCallback((path: string) => {
@@ -110,6 +112,7 @@ export default function App() {
     setLocation(readView(path));
     window.scrollTo(0, 0);
   }, []);
+  useEffect(()=>{if(view.name==='home')setSeed(undefined)},[view.name])
   const setView = useCallback((next: View) => go(viewPath(next)), [go]);
   useEffect(() => {
     const pop = () => setLocation(readView(location.pathname));
@@ -159,7 +162,7 @@ export default function App() {
 
   return (
     <div className="app" dir="rtl">
-      {view.name === 'home' && <Home go={path => { setDeckOrigin(undefined); go(path); }} />}
+      <div hidden={view.name!=='home'}><Agent advanced={s=>{setSeed(s);setDeckOrigin(undefined);go(s instanceof File?'/convert':s.kind==='lab'?'/lab-report':s.kind==='deck'?'/powerpoint':'/research')}} go={path=>{setDeckOrigin(undefined);go(path)}} start={start} create={newProject}/></div>
       {view.name === 'files' && <SavedFiles projects={[...store.map.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))} go={go} remove={store.remove} saveError={store.saveError} restore={list => list.forEach(p => {
         const existing = store.map.get(p.id);
         if (!existing) store.add(p);
@@ -171,7 +174,7 @@ export default function App() {
         <header className="convert-heading"><h1>راجع شغلي قبل التسليم</h1><p>قارن المسودة بتعليمات الدكتور واعرف إيه اللي ناقص.</p></header>
         <AssignmentReview />
       </main>}
-      {(view.name === 'convert' || view.name === 'generate') && <Suspense fallback={<main className="convert-page" role="status">بفتح أداة التحويل…</main>}><ConvertPage tool={view.name === 'convert' ? view.tool : undefined} generate={view.name === 'generate'} go={go} /></Suspense>}
+      {(view.name === 'convert' || view.name === 'generate') && <Suspense fallback={<main className="convert-page" role="status">بفتح أداة التحويل…</main>}><ConvertPage initial={seed instanceof File?seed:undefined} tool={view.name === 'convert' ? view.tool : undefined} generate={view.name === 'generate'} go={go} /></Suspense>}
       {(view.name === 'missing' || (view.name === 'project' && !project)) && <main className="convert-page">
         {view.name === 'project' && !store.loaded ? <p role="status">بفتح المشروع…</p> : <>
           <h1>{view.name === 'project' ? 'المشروع مش موجود على الجهاز ده' : 'الصفحة مش موجودة'}</h1>
@@ -179,8 +182,8 @@ export default function App() {
         </>}
       </main>}
       {view.name === 'form' && (view.kind === 'deck'
-        ? <DeckForm originId={deckOrigin} back={() => deckOrigin ? setView({ name: 'project', id: deckOrigin }) : setView({ name: 'home' })} research={[...store.map.values()].filter(p => p.kind !== 'deck' && p.sections?.some(Boolean))} start={start} />
-        : <ResearchForm key={view.kind} kind={view.kind} back={() => go(view.kind === 'lab' ? '/research' : '/')} openLab={() => go('/lab-report')} start={start} />)}
+        ? <DeckForm initial={seed&&!(seed instanceof File)&&seed.kind==="deck"?seed:undefined} originId={deckOrigin} back={() => deckOrigin ? setView({ name: 'project', id: deckOrigin }) : setView({ name: 'home' })} research={[...store.map.values()].filter(p => p.kind !== 'deck' && p.sections?.some(Boolean))} start={start} />
+        : <ResearchForm initial={seed&&!(seed instanceof File)&&seed.kind===view.kind?seed:undefined} key={view.kind} kind={view.kind} back={() => go(view.kind === 'lab' ? '/research' : '/')} openLab={() => go('/lab-report')} start={start} />)}
       {project && <Workspace key={project.id} p={project} back={() => setView({ name: 'home' })}
         busy={project.status === 'working'}
         stop={() => jobs.current.get(project.id)?.abort()}
@@ -228,40 +231,6 @@ async function readBackup(f: File): Promise<V6Project[]> {
   const ok = list.filter((p: any) => p && typeof p.id === 'string' && ['research', 'lab', 'deck'].includes(p.kind) && Array.isArray(p.messages) && typeof p.title === 'string');
   if (!ok.length) throw new Error('الملف ده مش نسخة احتياطية من الأداة.');
   return ok.map((p: V6Project) => ({ ...p, status: p.status === 'working' ? 'error' : p.status, progress: '' }));
-}
-
-const TOOL_CARDS = [
-  { path: '/research', mark: '▤', color: 'teal', title: 'بحث أو Assignment', desc: 'ابدأ من تعليمات الدكتور وجهّز مستندك للتسليم.' },
-  { path: '/edit', mark: '✎', color: 'amber', title: 'عدّل ملفك', desc: 'ارفع بحث أو عرض، واطلب التعديل في الشات.' },
-  { path: '/powerpoint', mark: '▶', color: 'violet', title: 'عرض PowerPoint', desc: 'حوّل موضوع أو بحث إلى عرض يصل إلى ٥٠ شريحة.' },
-  { path: '/review', mark: '✓', color: 'rose', title: 'راجع شغلي', desc: 'راجع مسودتك شرط بشرط وشوف الدليل وإيه اللي ناقص.' },
-  { path: '/convert', mark: '⇄', color: 'blue', title: 'تحويل الملفات', desc: 'حوّل بين PDF وWord وPowerPoint.' },
-] as const;
-
-function Home({ go }: { go: (route: string) => void }) {
-  return <main className="studio-home" id="main-content">
-    <header className="studio-top">
-      <a className="studio-brand" href="/" aria-label="My Homework Studio"><span aria-hidden="true">M</span><b dir="ltr">My Homework</b></a>
-      <a className="studio-files" href="/files" onClick={event => follow(event, () => go('/files'))}>ملفاتي <span aria-hidden="true">↗</span></a>
-    </header>
-    <section className="studio-hero">
-      <div className="studio-art" aria-hidden="true"><i></i><i></i><i></i></div>
-      <div className="studio-hero-copy">
-        <h1>مساحتك لإنجاز الواجبات</h1>
-        <p>اكتب بحث، حضّر عرض، أو راجع شغلك قبل التسليم.</p>
-        <a href="#home-tools">اختار أداة <span aria-hidden="true">↓</span></a>
-      </div>
-    </section>
-    <section className="studio-tools-grid" id="home-tools" aria-label="أدوات My Homework">
-      {TOOL_CARDS.map(tool => <a href={tool.path} key={tool.path} className={`studio-tool ${tool.color}`}
-        onClick={event => follow(event, () => go(tool.path))}>
-        <span className="studio-tool-symbol" aria-hidden="true">{tool.mark}</span>
-        <strong>{tool.title}</strong><small>{tool.desc}</small><span className="studio-tool-arrow" aria-hidden="true">←</span>
-      </a>)}
-    </section>
-    <Extras />
-    <footer className="studio-signature" dir="ltr">Medical Intelligence Academy</footer>
-  </main>;
 }
 
 function SavedFiles({ projects, go, remove, saveError, restore }: {
@@ -396,11 +365,11 @@ function newProject(kind: Kind, title: string): V6Project {
 
 /* ═════════════════════════ Research / Lab form ═════════════════════════ */
 
-function ResearchForm({ kind, back, openLab, start }: { openLab: () => void; kind: 'research' | 'lab'; back: () => void; start: (p: V6Project) => void }) {
+function ResearchForm({ initial, kind, back, openLab, start }: {initial?:Seed; openLab: () => void; kind: 'research' | 'lab'; back: () => void; start: (p: V6Project) => void }) {
   const lab = kind === 'lab';
   const [o, setO] = useState<ResearchOptions>({
-    path: kind, topic: '', sourceMode: 'scientific', pages: lab ? 6 : 8, language: 'English', level: 'Undergraduate (years 3–5)',
-    citationStyle: 'APA', minRefs: lab ? 5 : 10, recentYears: 10, extras: lab ? ['tables'] : ['abstract', 'tables', 'diagrams'], instructions: '', labData: '',
+    path: kind, topic: initial?.title||'', sourceMode: 'scientific', pages: initial?.n||(lab ? 6 : 8), language: initial?.lang||'English', level: 'Undergraduate (years 3–5)',
+    citationStyle: 'APA', minRefs: lab ? 5 : 10, recentYears: 10, extras: lab ? ['tables'] : ['abstract', 'tables', 'diagrams'], instructions: initial?.notes||'', labData: '',
   });
   const [intake, setIntake] = useState<string[]>([]);
   const [message, setMessage] = useState('');
@@ -631,12 +600,12 @@ const STYLES: { v: DeckOptions['style']; name: string; colors: string[] }[] = [
   { v: 'bold', name: 'أسود وأصفر', colors: ['#111111', '#FFD23F', '#FFED94'] },
 ];
 
-function DeckForm({ back, start, research, originId }: { originId?: string; back: () => void; start: (p: V6Project) => void; research: V6Project[] }) {
+function DeckForm({ initial,back, start, research, originId }: {initial?:Seed; originId?: string; back: () => void; start: (p: V6Project) => void; research: V6Project[] }) {
   const [step, setStep] = useState(0);
-  const [src, setSrc] = useState<'topic' | 'file' | 'text' | 'research'>(research.length ? 'research' : 'topic');
+  const [src, setSrc] = useState<'topic' | 'file' | 'text' | 'research'>(initial ? (initial.notes.length>40?'text':'topic') : research.length ? 'research' : 'topic');
   const [rid, setRid] = useState(research.find(r => r.id === originId)?.id || research[0]?.id || '');
-  const [text, setText] = useState('');
-  const [o, setO] = useState<DeckOptions>({ topic: '', content: '', slides: 12, language: research.find(r => r.id === originId)?.ro?.language || 'English', style: 'modern', imagery: 'mixed', notes: true, audience: 'Physical therapy and medical students', withSources: true, premium: false, hybrid: true });
+  const [text, setText] = useState(initial?.notes||'');
+  const [o, setO] = useState<DeckOptions>({ topic: initial?.title||'', content: '', slides: initial?.n||12, language: initial?.lang||research.find(r => r.id === originId)?.ro?.language || 'English', style: 'modern', imagery: 'mixed', notes: true, audience: 'Physical therapy and medical students', withSources: true, premium: false, hybrid: true });
   const origin = research.find(r => r.id === originId);
   const [who, setWho] = useState({ presenter: origin?.cover.student || '', institution: origin?.cover.university || '' });
   const u = useUpload();

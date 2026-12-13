@@ -1,3 +1,4 @@
+import {decision,tasks} from '../shared/agent';
 import { editProposal, editRequest, validateProposal } from '../shared/fileEdit';
 import { HOMEWORK_LIMITS } from '../shared/v6Limits';
 /**
@@ -31,6 +32,14 @@ async function ai<T>(c: any, schema: z.ZodType<T>, system: string, user: string,
   const r = await route(env, schema, SAFETY + '\n\n' + system, user, tokens, true, c.get('userId'), c.req.raw.signal, fetch, true, image, { role, effort, cap, freeOnly, concise, ...(cap === undefined ? {} : { onlyModel: role === 'designer' ? DEFAULT_DESIGN_MODEL : DEFAULT_WRITER_MODEL }) });
   return (r as any).data as T;
 }
+
+v6.post('/agent',async c=>{
+ const input=z.object({message:z.string().trim().min(1).max(4000),context:z.array(z.string().max(300)).max(4),extensions:z.array(z.string().max(10)).max(12)}).strict().parse(await c.req.json())
+ await takeQuota(c.env,actorOf(c),'edit')
+ if(c.env.MIA_MOCK_AI==='true')return c.json({task:'clarify',question:'محتاج تعمل إيه في الملف؟',topic:'',target:'',operation:'',argument:''})
+ const result=await ai(c,decision,`Route a student's homework request to one available action: ${tasks.join(', ')}. Use recent context for follow-ups. research creates an assignment, deck creates a new presentation, convert changes format, edit modifies file content, review compares a draft to instructions, quality checks text, scan transcribes, coach rehearses, refs searches sources, pdf manipulates pages. If unclear, unsupported or multiple tasks require a choice, use clarify and ask one useful short Egyptian Arabic question with options. Never claim an action happened. Return empty strings for unused fields. topic is the actual subject only. argument is a page range or watermark only. Never invent details.`,JSON.stringify(input),300,'fast')
+ return c.json(decision.parse(result))
+})
 
 v6.post('/file-edit', async c => {
   const { preview, batch, ...request } = editRequest.parse(await c.req.json());

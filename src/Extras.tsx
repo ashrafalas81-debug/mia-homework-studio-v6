@@ -7,7 +7,7 @@ import type { V6Project } from "./v6/types";
 import { snapshot, type Ctx } from "./v6/engine";
 import "./extras.css";
 
-const ops = {
+export const ops = {
   merge: "دمج",
   extract: "استخراج صفحات",
   remove: "حذف صفحات",
@@ -81,7 +81,7 @@ export function inspect(parts: string[], p?: V6Project) {
     : "لم تظهر مشكلات في الفحص النصي المبدئي.";
 }
 
-function Coach({ parts, notes }: { parts: string[]; notes: string[] }) {
+export function Coach({ parts, notes }: { parts: string[]; notes: string[] }) {
   const [minutes, setMinutes] = useState(10);
   const [index, setIndex] = useState(0);
   const [start, setStart] = useState(0);
