@@ -45,7 +45,7 @@ it('applies approved changes to original section numbers and undoes them as a un
   const before = structuredClone(project.sections);
   const calls = plan([{ action: 'cover_image', imageIndex: 1 }, { action: 'references_page' },
     { ...add, targets: [2] }, { action: 'revise', targets: [2] }, { action: 'send_files', files: ['premium_pdf'] }]);
-  await handleMessage(ctx, 'اوكي نفذ', null, [{ name: 'image.jpg', image: 'photo', text: '' }]);
+  await handleMessage(ctx, 'خلي المرفق غلاف وضيف قبل الخاتمة التقييم وعدل الخاتمة وافصل المراجع وابعت PDF', null, [{ name: 'image.jpg', image: 'photo', text: '' }]);
   expect(calls).toHaveLength(3);
   expect(project.sections?.map(section => section?.heading)).toEqual(['Introduction', add.heading, 'Conclusion']);
   expect(new Set(project.sections?.map(section => section?.id)).size).toBe(3);
@@ -81,4 +81,19 @@ it('places an explicitly requested addition before the conclusion even if the pl
   plan([{ ...add, targets: [2] }]);
   await handleMessage(ctx, 'ضيف قبل الخاتمة قسم جديد عن نقاط القوة والقيود', null);
   expect(project.sections?.map(s => s?.heading)).toEqual(['Introduction', add.heading, 'Conclusion']);
+});
+
+it('does not replay a stale cover operation when the student accepts the last example', async () => {
+  const { project, ctx } = projectContext();
+  const message = (role: 'user' | 'assistant', content: string) => ({ id: content, role, content, at: '' });
+  project.messages = [
+    message('user', 'عدل الغلاف'), message('assistant', 'اتعدل الغلاف'),
+    message('user', 'اقترح مثال في المقدمة'), message('assistant', 'أضيف مثال التقييم؟'),
+    message('user', 'نفذ'), { ...message('assistant', 'تعذر التنفيذ'), tone: 'error' },
+  ];
+  const calls = plan([{ action: 'revise', targets: [1] }, { action: 'cover' }]);
+  await handleMessage(ctx, 'أيوه نفذ', null);
+  expect(calls).toEqual(['/api/v6/edit/understand', '/api/v6/research/section']);
+  expect(project.sections?.[0]?.paragraphs[0].text).toContain('[revised]');
+  expect(project.cover).toEqual({});
 });

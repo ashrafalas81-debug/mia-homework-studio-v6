@@ -481,7 +481,17 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
   if (!items.length) return ctx.say('الخطة لسه مكملتش. اكتب «كمّل» عشان تبدأ من المرحلة دي.');
   ctx.progress('بفهم طلبك…');
   const past = p.messages.at(-1)?.role === 'user' && p.messages.at(-1)?.content === message ? p.messages.slice(0, -1) : p.messages;
-  const history = past.filter(m => m.tone !== 'progress').slice(deck ? -10 : -24).map(m => ({ role: m.role, content: m.content.slice(0, 1400) }));
+  const approved = !deck && /^(?:ايو[اه]|أيو[اه]|تمام|اوكي|أوكي|نف[ّ]?ذ|كم[ّ]?ل|ماشي|موافق|ok|yes|go ahead|proceed|[ !.،])+$/i.test(message.trim());
+  let relevant = past.filter(m => m.tone !== 'progress');
+  if (approved) {
+    // A short confirmation only accepts the most recent proposal. Retrying
+    // after an error must not replay older, already committed changes.
+    const proposal = relevant.map(m => m.role === 'assistant' && m.tone !== 'error').lastIndexOf(true);
+    if (proposal >= 0) relevant = relevant.slice(Math.max(0, proposal - 1), proposal + 1);
+  }
+  const history = relevant.slice(deck ? -10 : -24).map(m => ({
+    role: m.role, content: approved ? m.content.slice(-1500) : m.content.slice(0, 1400),
+  }));
   const total = deck ? p.slides!.length : p.outline!.length;
   const finished = deck ? p.slides!.filter(s => s.status === 'done').length : p.sections!.filter(Boolean).length;
   const state = { status: p.status, progress: p.progress.slice(0, 200), lastError: (p.lastError || '').slice(0, 400), done: finished, total };
@@ -517,11 +527,20 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
   if (deck) return executeStep(ctx, response, message, selected, image, edit);
   if (!response.steps?.length) throw new Error('حدّث الصفحة عشان تكمل التعديل على الإصدار الجديد.');
   const steps: EditStep[] = response.steps;
+  if (approved && history.length) {
+    const proposal = history.map(m => m.content).join(' ');
+    const allowed = steps.filter(step => {
+      if (['cover', 'clear_cover_image', 'cover_image'].includes(step.action)) return /غلاف|كافر|كفر|cover|title page/i.test(proposal);
+      if (step.action === 'remove') return /احذف|أحذف|حذف|نشيل|أشيل|remove|delete/i.test(proposal);
+      return true;
+    });
+    if (!allowed.length) throw new Error('حدّد التعديل اللي تقصده من الاقتراح الأخير.');
+    steps.splice(0, steps.length, ...allowed);
+  }
   const additions = steps.filter(step => step.action === 'add');
   // The planner sometimes returns the conclusion number as an "after" index.
   // Resolve explicit placement against the original headings before any mutation.
   if (additions.length === 1) {
-    const approved = /^(?:ايو[اه]|أيو[اه]|تمام|اوكي|أوكي|نف[ّ]?ذ|كم[ّ]?ل|ok|yes|go ahead|proceed|[ !.،])+$/i.test(message.trim());
     const placement = approved ? history.slice(-2).map(m => m.content).join(' ') : message;
     if (/قبل\s+(?:قسم\s+)?(?:ال)?(?:خاتم[هة]|خلاص[هة])|before\s+(?:the\s+)?conclusions?\b/i.test(placement)) {
       const conclusion = items.findIndex(heading => /\bconclusions?\b|خاتم[هة]|خلاص[هة]/i.test(heading));
