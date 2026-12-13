@@ -24,6 +24,7 @@ import type { DeckOptions, Figure, Kind, Msg, ResearchOptions, V6Project } from 
 
 import { readView, viewPath, type View } from './routes';
 
+const FileEditor = lazy(() => import('./edit/FileEditor'));
 const ConvertPage = lazy(() => import('./convert/ConvertPage'));
 
 function follow(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
@@ -116,7 +117,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     const name = view.name === 'form' ? PATHS.find(path => path.kind === view.kind)?.title
-      : view.name === 'generate' ? 'إنشاء PDF أو Word'
+      : view.name === 'edit' ? 'عدّل ملفك' : view.name === 'generate' ? 'إنشاء PDF أو Word'
       : view.name === 'convert' ? 'تحويل الملفات' : view.name === 'review' ? 'راجع شغلي' : view.name === 'files' ? 'ملفاتي' : undefined;
     document.title = name ? `${name} | Homework Studio` : 'My Homework Studio';
   }, [view]);
@@ -163,6 +164,7 @@ export default function App() {
         if (!existing) store.add(p);
         else if (JSON.stringify(existing) !== JSON.stringify(p)) store.add({ ...p, id: uid() });
       })} />}
+      {view.name === 'edit' && <Suspense fallback={<main className="convert-page">بفتح المحرر…</main>}><FileEditor back={() => go('/')} /></Suspense>}
       {view.name === 'review' && <main className="convert-page review-page">
         <nav className="convert-nav"><a href="/" onClick={event => follow(event, () => go('/'))}>الرئيسية</a></nav>
         <header className="convert-heading"><h1>راجع شغلي قبل التسليم</h1><p>قارن المسودة بتعليمات الدكتور واعرف إيه اللي ناقص.</p></header>
@@ -229,6 +231,7 @@ async function readBackup(f: File): Promise<V6Project[]> {
 
 const TOOL_CARDS = [
   { path: '/research', mark: '▤', color: 'teal', title: 'بحث أو Assignment', desc: 'ابدأ من تعليمات الدكتور وجهّز مستندك للتسليم.' },
+  { path: '/edit', mark: '✎', color: 'amber', title: 'عدّل ملفك', desc: 'ارفع بحث أو عرض، واطلب التعديل في الشات.' },
   { path: '/powerpoint', mark: '▶', color: 'violet', title: 'عرض PowerPoint', desc: 'حوّل موضوع أو بحث إلى عرض يصل إلى ٥٠ شريحة.' },
   { path: '/review', mark: '✓', color: 'rose', title: 'راجع شغلي', desc: 'راجع مسودتك شرط بشرط وشوف الدليل وإيه اللي ناقص.' },
   { path: '/convert', mark: '⇄', color: 'blue', title: 'تحويل الملفات', desc: 'حوّل بين PDF وWord وPowerPoint.' },
