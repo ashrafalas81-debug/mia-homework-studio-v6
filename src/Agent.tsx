@@ -455,12 +455,6 @@ export default function Agent({
       )
         task = "convert";
       if (!task && prompt) {
-        if (
-          /^(مرحبا|هاي|اهلا|أهلا|hi|hello|السلام عليكم)[ !.]*$/i.test(prompt)
-        ) {
-          say("أهلًا! ارفع ملف أو اكتب المطلوب، وأنا هساعدك خطوة بخطوة.");
-          return;
-        }
         route = decision.parse(
           await api(
             "v6/agent",
