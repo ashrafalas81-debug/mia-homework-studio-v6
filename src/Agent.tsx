@@ -133,7 +133,7 @@ export default function Agent({
   }
   function recommend(fs: File[]): Task[] {
     if (!fs.length) return starter;
-    if (fs.every(image)) return ["scan", "pdf", "research", "deck"];
+    if (fs.every(image)) return ["scan", "convert", "pdf", "research", "deck"];
     if (fs.length > 1) return ["pdf", "review", "research"];
     return ext(fs[0]) === "pptx"
       ? ["coach", "edit", "convert", "quality"]
@@ -222,7 +222,21 @@ export default function Agent({
   ) {
     if (control.current) return;
     if (message.length > 4000) {
-      say("اختصر الرسالة إلى 4000 حرف أو ارفعها كملف.");
+      if(!project && !setup && !fs.length && message.length<=90000 && message.split(/\s+/).length<=12000){
+        const source=new File([message],"My-Notes.txt",{type:"text/plain"});
+        const task=chosen||pending?.task;
+        if(!task || ["research","deck","convert","review","quality","lab","coach"].includes(task)){
+          write("");
+          attach([source]);
+          if(task)return void submit(chosen,[source],extra,"");
+          setLog([]);
+          suggest([]);
+          focusOn(undefined);
+          say("حفظت النص كمرفق في المحادثة · "+message.split(/\s+/).length+" كلمة. اختار تحويل الملفات للحفاظ على النص أو اختار مهمة.");
+          return;
+        }
+      }
+      say("حد الرسالة 4000 حرف. للنص الطويل استخدم Generate File أو ارفع ملف ضمن حدود المهمة.");
       return;
     }
     const prev = chosen ? undefined : pending;
