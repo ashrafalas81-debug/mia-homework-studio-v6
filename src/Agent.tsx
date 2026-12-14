@@ -222,7 +222,7 @@ export default function Agent({
   ) {
     if (control.current) return;
     if (message.length > 4000) {
-      if(!project && !setup && !fs.length && message.length<=90000 && message.split(/\s+/).length<=12000){
+      if(!project && !setup && !fs.length && message.length<=800000 && message.split(/\s+/).length<=100000){
         const source=new File([message],"My-Notes.txt",{type:"text/plain"});
         const task=chosen||pending?.task;
         if(!task || ["research","deck","convert","review","quality","lab","coach"].includes(task)){

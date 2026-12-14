@@ -3,7 +3,7 @@ import { conversionLimits, makeTextBlocks, palettes, validateContent, type Palet
 export type PremiumSource = { blocks: TextBlock[]; notes: string[] };
 
 export async function readPremiumFile(file: File): Promise<PremiumSource> {
-  if (!file.size || file.size > conversionLimits.premium.bytes) throw new Error('ارفع ملف بحجم لحد 15 ميجا.');
+  if (!file.size || file.size > conversionLimits.premium.bytes) throw new Error('ارفع ملف بحجم لحد 50 ميجا.');
   if (/\.(txt|md)$/i.test(file.name)) {
     const blocks = makeTextBlocks(await file.text());
     validateContent(blocks);
@@ -68,13 +68,18 @@ export async function buildPremium(title: string, blocks: TextBlock[], palette: 
   validateContent(blocks);
   const [{ jsPDF }, fontData] = await Promise.all([import('jspdf'), loadFonts()]);
   signal.throwIfAborted();
-  const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true, putOnlyUsedFonts: true });
   const style = palettes[palette];
+  const create=()=>{
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true, putOnlyUsedFonts: true });
   ['normal', 'bold'].forEach((weight, i) => {
     const name = i ? 'Academic-Bold.ttf' : 'Academic.ttf';
     pdf.addFileToVFS(name, fontData[i]);
     pdf.addFont(name, 'Academic', weight);
   });
+  return pdf;
+  };
+  let pdf=create();
+  const parts:Blob[]=[];
   const width = 210, margin = 20, bottom = 270;
   let y = 25, page = 1, section = 0;
   const startPage = () => {
@@ -83,15 +88,30 @@ export async function buildPremium(title: string, blocks: TextBlock[], palette: 
     y = 25;
     report(`بجهز صفحة ${page}…`);
   };
-  const nextPage = () => {
-    if (++page > conversionLimits.premium.pages) {
-      throw new Error('الناتج هيعدّي 40 صفحة. قسّم النص أو اختار الخط 14.');
+  function finish(){
+    const count=pdf.getNumberOfPages();
+    for(let i=1;i<=count;i++){
+      pdf.setPage(i);
+      pdf.setDrawColor(style.accent);
+      pdf.line(margin,279,width-margin,279);
+      pdf.setFont('Academic','normal');
+      pdf.setFontSize(10);
+      pdf.setTextColor(style.accent);
+      pdf.text(String(parts.length*conversionLimits.premium.pages+i),width/2,286,{align:'center'});
     }
-    pdf.addPage();
+    pdf.setProperties({title});
+    parts.push(pdf.output('blob'));
+  }
+  const nextPage = () => {
+    ++page;
+    if(pdf.getNumberOfPages()===conversionLimits.premium.pages){
+      finish();
+      pdf=create();
+    }else pdf.addPage();
     startPage();
   };
   startPage();
-  const write = (text: string, kind: TextBlock['kind'] | 'title') => {
+  const write = async (text: string, kind: TextBlock['kind'] | 'title') => {
     const heading = kind === 'heading' || kind === 'title';
     const fontSize = kind === 'title' ? 27 : kind === 'heading' ? 19 : size;
     const lineHeight = fontSize * 0.47;
@@ -107,28 +127,24 @@ export async function buildPremium(title: string, blocks: TextBlock[], palette: 
     }
     for (const line of lines) {
       if (y + lineHeight > bottom) nextPage();
+      if(y===25){
+        pdf.setFont('Academic',heading?'bold':'normal');
+        pdf.setFontSize(fontSize);
+        if(page%10===0){await new Promise(resolve=>setTimeout(resolve,0));signal.throwIfAborted()}
+      }
       pdf.setTextColor(heading ? style.accent : '#182638');
       pdf.text(line, x, y, { align: rtl ? 'right' : 'left' });
       y += lineHeight;
     }
     y += heading ? 6 : 3;
   };
-  write(title, 'title');
+  await write(title, 'title');
   for (const [i, block] of blocks.entries()) {
     signal.throwIfAborted();
     const prefix = block.kind === 'heading' ? (++section + '  ') : block.kind === 'list' ? '•  ' : '';
-    write(prefix + block.text, block.kind);
-    if (i % 12 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+    await write(prefix + block.text, block.kind);
+    if (i % 100 === 0) await new Promise(resolve => setTimeout(resolve, 0));
   }
-  for (let i = 1; i <= page; i++) {
-    pdf.setPage(i);
-    pdf.setDrawColor(style.accent);
-    pdf.line(margin, 279, width - margin, 279);
-    pdf.setFont('Academic', 'normal');
-    pdf.setFontSize(10);
-    pdf.setTextColor(style.accent);
-    pdf.text(`${i} / ${page}`, width / 2, 286, { align: 'center' });
-  }
-  pdf.setProperties({ title });
-  return { blob: pdf.output('blob'), pages: page };
+  finish();
+  return {parts,pages:page};
 }

@@ -6,7 +6,7 @@ import { slidePaths } from '../edit/office';
 export async function imageDeck(file:File,signal:AbortSignal) {
   const zip=await JSZip.loadAsync(await file.arrayBuffer());
   const paths=await slidePaths(zip);
-  if(!paths.length || paths.length>100)return;
+  if(!paths.length || paths.length>300)return;
   const read=async(path:string)=>new DOMParser().parseFromString(await zip.file(path)!.async('string'),'application/xml');
   const dim=(await read('ppt/presentation.xml')).getElementsByTagNameNS('*','sldSz')[0];
   const w=Number(dim.getAttribute('cx')), h=Number(dim.getAttribute('cy'));

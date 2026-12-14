@@ -1,19 +1,19 @@
 import { headers } from '../store';
 import { openPdf } from './pdf';
 
-export const pptxMaxBytes = 15 * 1024 * 1024;
+export const pptxMaxBytes = 50 * 1024 * 1024;
 
 export async function renderPowerPoint(file: File, signal: AbortSignal) {
   if (!/\.pptx$/i.test(file.name) || file.size < 4 || file.size > pptxMaxBytes) {
-    throw new Error('اختار ملف PPTX بحجم لحد ١٥ ميجا.');
+    throw new Error('اختار ملف PPTX بحجم لحد ٥٠ ميجا.');
   }
   const local = await (await import('./imageDeck')).imageDeck(file,signal).catch(()=>undefined);
   signal.throwIfAborted();
   if(local){
-    const pdf=await openPdf(new File([local],'slides.pdf',{type:'application/pdf'}),signal,30*1024*1024);
+    const pdf=await openPdf(new File([local],'slides.pdf',{type:'application/pdf'}),signal,60*1024*1024);
     return {blob:local,pdf,count:pdf.document.numPages};
   }
-  const session = await fetch('/api/convert/pptx-ticket', {
+  const session = file.size>15*1024**2 ? new Response('{}',{status:503}) : await fetch('/api/convert/pptx-ticket', {
     method: 'POST', signal,
     headers: { ...await headers(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ size: file.size }),
@@ -23,12 +23,12 @@ export async function renderPowerPoint(file: File, signal: AbortSignal) {
     const blob=await (await import('./simpleDeck')).simpleDeck(file,signal).catch(()=>undefined);
     signal.throwIfAborted();
     if(blob){
-      const pdf=await openPdf(new File([blob],'slides.pdf',{type:'application/pdf'}),signal,30*1024*1024);
+      const pdf=await openPdf(new File([blob],'slides.pdf',{type:'application/pdf'}),signal,60*1024*1024);
       return {blob,pdf,count:pdf.document.numPages,approximate:true};
     }
   }
   if (!session.ok || !access?.url || !access?.ticket)
-    throw new Error(access?.message || 'تعذّر تجهيز تصريح رفع العرض.');
+    throw new Error(access?.message || 'للملفات المعقدة جرّب تقسيم العرض أو تصديره PDF من PowerPoint.');
   const response = await fetch(access.url,  {
     method: 'POST', body: file, signal,
     headers: { Authorization: 'Bearer ' + access.ticket, 'Content-Type': 'application/octet-stream' },

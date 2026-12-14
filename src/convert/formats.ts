@@ -1,5 +1,6 @@
+import {bundle} from './volumes';
 import { filename } from '../files';
-import { conversionLimits, makeTextBlocks, selectedPages, validateContent } from './options';
+import { pasteRanges, conversionLimits, makeTextBlocks, selectedPages, validateContent } from './options';
 
 export const formats = {
   png:['صور PNG','كل صفحة كصورة عالية الدقة.'],
@@ -40,60 +41,91 @@ export async function convert({ file, text, format, first, last, palette, signal
       const blob=await Packer.toBlob(new Document({sections:[{children}]}));
       return {blob,name:name+'.docx',detail:empty.length?'شرائح بدون نص قابل للاستخراج: '+empty.join('، '):units.length+' شريحة'};
     }
-    const { renderPowerPoint, slidesToWord } = await import('./powerpoint');
+    const { renderPowerPoint } = await import('./powerpoint');
     const { blob, pdf, count, approximate } = await renderPowerPoint(file, signal);
     const note=approximate?' · تحويل محلي تقريبي، راجع الخطوط والتنسيق والصور قبل التسليم.':'';
     try {
       if (format === 'pdf-original') return { blob, name: name + '.pdf', detail: count + ' صفحة'+note };
-      if(format==='png'||format==='jpg'){
-        const pages=selectedPages(first,last??count,count,100);
-        const result=await (await import('./generate')).pageImages(pdf.document,pages,format,name,signal,report);
-        return {...result,detail:result.detail+note};
-      }
-      const word = await slidesToWord(pdf.document, signal, report);
-      return { blob: word, name: name + '.docx', detail: count + ' شريحة من الأصل'+note };
+      const pages=selectedPages(first,last??count,count,300);
+      const output=await convertPages(pdf.document,pages,format,name);
+      return {...output,detail:output.detail+note};
     } finally {
       await pdf.close();
     }
   }
+  async function convertPages(doc:import('pdfjs-dist').PDFDocumentProxy,pages:number[],kind:Format,base:string){
+    const size=kind==='png'||kind==='jpg'?30:conversionLimits.pdf.batch;
+    const parts:Output[]=[];
+    let bytes=0;
+    for(let i=0;i<pages.length;i+=size){
+      signal.throwIfAborted();
+      const range=pages.slice(i,i+size);
+      const label=range[0]+'-'+range.at(-1);
+      const out=pages.length===doc.numPages&&pages.length<=size?base:base+'-'+label;
+      const tick=(n:number)=>progress('الصفحة '+n+' · '+(n-pages[0]+1)+' من '+pages.length);
+      let part:Output;
+      if(kind==='png'||kind==='jpg'){
+        part=await (await import('./generate')).pageImages(doc,range,kind,out,signal,tick);
+      }else if(kind==='pptx'){
+        const {pdfToDeck}=await import('./pdf');
+        part={blob:await pdfToDeck(doc,range,title,signal,tick),name:out+'.pptx',detail:range.length+' شريحة'};
+      }else if(kind==='word-image'){
+        const {slidesToWord}=await import('./powerpoint');
+        part={blob:await slidesToWord(doc,signal,tick,range),name:out+'.docx',detail:range.length+' صفحة'};
+      }else{
+        const {pdfToWord}=await import('./pdf');
+        const word=await pdfToWord(doc,range,signal,tick);
+        part={blob:word.blob,name:out+'.docx',detail:word.empty.length?'صفحات بدون نص قابل للاستخراج '+word.empty.join('، '):range.length+' صفحة من الأصل'};
+      }
+      bytes+=part.blob.size;
+      if(bytes>160*1024*1024)throw Error('الناتج تجاوز 160 ميجا. اختار نطاق أصغر بدءًا من صفحة '+pages[0]+'.');
+      parts.push(part);
+    }
+    const output=await bundle(parts,base,signal);
+    return parts.length===1?output:{...output,detail:pages.length+' صفحة · '+output.detail};
+  }
   if (file && /\.pdf$/i.test(file.name)) {
-    const { openPdf, pdfToWord, pdfToDeck } = await import('./pdf');
+    const { openPdf } = await import('./pdf');
     const pdf = await openPdf(file, signal);
     try {
-      const limit = format === 'pptx' ? (last === undefined && first === 1 ? conversionLimits.pdf.fullDeckPages : conversionLimits.pdf.deckPages) : conversionLimits.pdf.wordPages;
-      const pages = selectedPages(first, last ?? pdf.document.numPages, pdf.document.numPages, limit);
-      const out = name + (pages.length === pdf.document.numPages ? '' : '-' + first + '-' + pages.at(-1));
-      if(format==='png'||format==='jpg')return await (await import('./generate')).pageImages(pdf.document,pages,format,out,signal,report);
-      if (format === 'pptx') return { blob: await pdfToDeck(pdf.document, pages, title, signal, report), name: out + '.pptx', detail: pages.length + ' شريحة' };
-      if (format === 'word-image') {
-        const { slidesToWord } = await import('./powerpoint');
-        return { blob: await slidesToWord(pdf.document, signal, report, pages), name: out + '.docx', detail: pages.length + ' صفحة' };
-      }
-      const word = await pdfToWord(pdf.document, pages, signal, report);
-      return { blob: word.blob, name: out + '.docx', detail: word.empty.length ? 'صفحات بدون نص قابل للاستخراج: ' + word.empty.join('، ') : pages.length + ' صفحة من الأصل' };
-    } finally {
-      await pdf.close();
-    }
+      const total=pdf.document.numPages;
+      if((last??total)-first+1>conversionLimits.pdf.maxPages)throw Error('الملف '+total+' صفحة. اختار من '+first+' إلى '+(first+499)+' ثم كمّل من '+(first+500)+' من إعدادات التحويل.');
+      const pages=selectedPages(first,last??total,total,conversionLimits.pdf.maxPages);
+      return await convertPages(pdf.document,pages,format,name);
+    } finally {await pdf.close()}
   }
   if (file && /\.docx$/i.test(file.name)) {
     const { premium } = await import('../../file-studio/premium');
     const theme = { university: 'academic', clinical: 'modern', simple: 'clinical' } as const;
-    const blob = await premium(file, '', title, theme[palette], '', progress, undefined, undefined, signal);
-    if(format!=='pdf')return convert({file:new File([blob],name+'.pdf',{type:'application/pdf'}),text:'',format,first,last,palette,signal,progress});
-    return { blob, name: name + '.pdf', detail: 'PDF منسّق' };
+    const parts:Output[]=[];
+    const emit=async(blob:Blob)=>{
+      const base=name+(parts.length?'-'+(parts.length+1):'');
+      if(format==='pdf')parts.push({blob,name:base+'.pdf',detail:'PDF منسّق'});
+      else parts.push(await convert({file:new File([blob],base+'.pdf',{type:'application/pdf'}),text:'',format,first:1,palette,signal,progress}));
+    };
+    const final=await premium(file,'',title,theme[palette],'',progress,undefined,undefined,signal,emit);
+    await emit(final);
+    return bundle(parts,name,signal);
   }
   const blocks = file
     ? (await (await import('./premium')).readPremiumFile(file))
     : { blocks: makeTextBlocks(text), notes: [] };
   validateContent(blocks.blocks);
-  if(format==='pptx')return (await import('./generate')).textSlides(blocks.blocks,name,signal);
+  if(format==='pptx')return (await import('./generate')).textSlides(blocks.blocks,name,signal,progress);
   if (format === 'pdf') {
     const { buildPremium } = await import('./premium');
     const result = await buildPremium(title, blocks.blocks, palette, 16, signal, progress);
-    return { blob: result.blob, name: name + '.pdf', detail: [result.pages + ' صفحة', ...blocks.notes].join(' · ') };
+    const output=await bundle(result.parts.map((blob,i)=>({blob,name:name+'.pdf',detail:'صفحات '+(1+i*conversionLimits.premium.pages)+'–'+Math.min(result.pages,(i+1)*conversionLimits.premium.pages)})),name,signal);
+    return {...output,detail:[result.pages+' صفحة',...(result.parts.length>1?[output.detail]:[]),...blocks.notes].join(' · ')};
   }
   const { Document, HeadingLevel, Packer, Paragraph } = await import('docx');
-  const children = blocks.blocks.map(block => new Paragraph({
+  const paragraphs=blocks.blocks.flatMap(block=>{
+    if(block.text.length<=16000)return [block];
+    return pasteRanges(block.text,3000,16000).map(({start,end},index)=>({
+      kind:index?'body' as const:block.kind,text:block.text.slice(start,end).trim()
+    }));
+  });
+  const children = paragraphs.map(block => new Paragraph({
     text: block.text, bidirectional: /[\u0600-\u06ff]/.test(block.text), spacing: { after: 140 },
     ...(block.kind === 'heading' ? { heading: HeadingLevel.HEADING_1 } : {}),
     ...(block.kind === 'list' ? { bullet: { level: 0 } } : {}),

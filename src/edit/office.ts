@@ -144,7 +144,7 @@ export async function openOffice(file: File, format: Format, signal: AbortSignal
   const zip = await JSZip.loadAsync(data);
   const isWord = format === 'docx';
   const paths = isWord ? ['word/document.xml'] : await slidePaths(zip);
-  if (paths.length > 150 || !paths.length) throw new Error('اختار عرض من شريحة واحدة لحد ١٥٠ شريحة.');
+  if (paths.length > 300 || !paths.length) throw new Error('اختار عرض من شريحة واحدة لحد ٣٠٠ شريحة.');
   const ns = isWord ? word : drawing;
   const slideHeight = isWord ? 0 : Number(elements(await xml(zip,'ppt/presentation.xml'),slides,'sldSz')[0]?.getAttribute('cy'));
   const paragraphs = (doc: Document) => elements(doc, ns, 'p').filter(p =>

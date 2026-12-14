@@ -22,7 +22,7 @@ export async function readDocument(file: File, signal: AbortSignal, progress: (s
     const pdf = await openPdf(file, signal);
     const units: Unit[] = [];
     try {
-      if (pdf.document.numPages > 150) throw new Error('اختار ملف لحد ١٥٠ صفحة.');
+      if (pdf.document.numPages > 300) throw new Error('اختار ملف لحد ٣٠٠ صفحة.');
       for (let i = 1; i <= pdf.document.numPages; i++) {
         signal.throwIfAborted();
         progress('بقرأ صفحة '+i+' من '+pdf.document.numPages);

@@ -1,10 +1,11 @@
+import {bundle} from './volumes';
+import {conversionLimits} from './options';
 import type {TextBlock} from './options';
 import type {PDFDocumentProxy} from 'pdfjs-dist';
 
-export async function textSlides(blocks:TextBlock[],title:string,signal:AbortSignal){
+export async function textSlides(blocks:TextBlock[],title:string,signal:AbortSignal,progress:(s:string)=>void=()=>{}){
   const {default:PowerPoint}=await import('pptxgenjs');
-  const ppt=new PowerPoint();
-  ppt.layout='LAYOUT_WIDE';
+
   const pages:{heading:string;lines:string[]}[]=[];
   let heading=title, lines:string[]=[];
   function flush(){
@@ -30,8 +31,16 @@ export async function textSlides(blocks:TextBlock[],title:string,signal:AbortSig
     if(lines.length===9)flush();
   }
   flush();
-  if(pages.length>50)throw Error('النص محتاج '+pages.length+' شريحة. قسّمه لملفات أصغر بحيث كل ملف لحد 50 شريحة.');
-  for(const [i,page] of pages.entries()){
+  const limit=conversionLimits.premium.slides;
+  const parts=[];
+  for(let start=0;start<pages.length;start+=limit){
+    signal.throwIfAborted();
+    const ppt=new PowerPoint();
+    ppt.layout='LAYOUT_WIDE';
+    const end=Math.min(start+limit,pages.length);
+    progress('تجهيز الشرائح '+(start+1)+'–'+end+' من '+pages.length);
+    for(let i=start;i<end;i++){
+      const page=pages[i];
     signal.throwIfAborted();
     const slide=ppt.addSlide();
     slide.background={color:'102540'};
@@ -41,7 +50,10 @@ export async function textSlides(blocks:TextBlock[],title:string,signal:AbortSig
     page.lines.forEach((line,j)=>slide.addText(line,{...style,x:.75,y:1.65+j*.55,w:11.8,h:.5,fontSize:21,color:'FFFFFF'}));
     slide.addText((i+1)+' / '+pages.length,{x:.7,y:6.95,w:2,h:.3,color:'B7CBDD',fontSize:12});
   }
-  return {blob:await ppt.write({outputType:'blob'}) as Blob,name:title+'.pptx',detail:pages.length+' شريحة قابلة للتعديل'};
+    parts.push({blob:await ppt.write({outputType:'blob',compression:true}) as Blob,name:title+'.pptx',detail:'الشرائح '+(start+1)+'–'+end});
+  }
+  const output=await bundle(parts,title,signal);
+  return {...output,detail:pages.length+' شريحة قابلة للتعديل'+(parts.length>1?' · '+output.detail:'')};
 }
 
 export async function pageImages(pdf:PDFDocumentProxy,pages:number[],format:'png'|'jpg',name:string,signal:AbortSignal,progress:(page:number)=>void){

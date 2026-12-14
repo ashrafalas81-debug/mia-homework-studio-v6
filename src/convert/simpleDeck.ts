@@ -6,7 +6,7 @@ import {PDFDocument} from 'pdf-lib';
 export async function simpleDeck(file:File,signal:AbortSignal){
   const zip=await JSZip.loadAsync(await file.arrayBuffer());
   const paths=await slidePaths(zip);
-  if(!paths.length||paths.length>100)return;
+  if(!paths.length||paths.length>300)return;
   const read=async (path:string)=>{
     const raw=await zip.file(path)!.async('string');
     if(raw.length>6000000||/<!DOCTYPE/i.test(raw))throw Error('Invalid slide');

@@ -14,7 +14,7 @@ async function importBlocks(file:File|undefined,text:string){
   const heading=(s:string)=>blocks.push({kind:'sec',sec:headings++,html:'<div class="sh-wrap"><div class="sh"><h2>'+esc(s)+'</h2></div><div class="bar"></div></div>'});
   if(!file||/\.txt$/i.test(file.name)){
     const value=file?await file.text():text;
-    if(value.length>90000)throw Error('النص أطول من ٩٠ ألف حرف.');
+    if(value.length>800000)throw Error('النص أطول من ٨٠٠ ألف حرف.');
     for(const line of value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)){
       if(/^#{1,6}\s/.test(line))heading(line.replace(/^#{1,6}\s+/,''));
       else blocks.push({kind:'p',text:line});
@@ -25,7 +25,7 @@ async function importBlocks(file:File|undefined,text:string){
   if(Object.values(zip.files).reduce((n,e)=>n+((e as any)._data?.uncompressedSize||0),0)>80*1048576)throw Error('الملف كبير بعد فك الضغط.');
   const parsed=await mammoth.convertToHtml({arrayBuffer:data});
   const body=new DOMParser().parseFromString(parsed.value,'text/html').body;
-  if((body.textContent||'').length>90000)throw Error('محتوى الملف أطول من ٩٠ ألف حرف.');
+  if((body.textContent||'').length>800000)throw Error('محتوى الملف أطول من ٨٠٠ ألف حرف.');
   const pictures=Array.from(body.querySelectorAll('img'));
   for(const img of pictures){
     if(!/^data:image\/(png|jpeg|gif|webp);base64,/i.test(img.src))throw Error('نوع صورة غير مدعوم. استخدم حفظ شكل Word الأصلي.');
@@ -58,7 +58,7 @@ async function importBlocks(file:File|undefined,text:string){
   }
   return blocks;
 }
-export async function premium(file:File|undefined,text:string,title:string,theme:keyof typeof DOC_THEMES, student:string,report:(s:string)=>void,preview?:HTMLElement, fonts?: { family: string; css: string }[], signal?: AbortSignal){
+export async function premium(file:File|undefined,text:string,title:string,theme:keyof typeof DOC_THEMES, student:string,report:(s:string)=>void,preview?:HTMLElement, fonts?: { family: string; css: string }[], signal?: AbortSignal, emitPart?:(part:Blob)=>Promise<void>){
   const blocks=await importBlocks(file,text);
   if(blocks.some(b=>b.kind==='p'&&/\S{500,}/.test(b.text)))throw Error('النص فيه سلسلة طويلة جدًا بدون مسافات. قسّمها قبل التنسيق.');
   if(!blocks.length)throw Error('أضف محتوى للمستند.');
@@ -73,15 +73,20 @@ export async function premium(file:File|undefined,text:string,title:string,theme
     for(const b of blocks)if(b.kind==='html'){flow.innerHTML=b.html;if(flow.scrollHeight>flow.clientHeight+1)throw Error('جزء من المستند أطول من صفحة. استخدم حفظ شكل Word الأصلي.');}
     flow.replaceChildren();
     const layout=paginateBlocks(blocks,host);const total=layout.pages.length+1;
-    if(total>40)throw Error('التنسيق هيعدّي ٤٠ صفحة. اختار جزء أقصر.');
+    if(total>(emitPart?500:200))throw Error('عدد الصفحات أكبر من الحد المتاح. قسّم ملف Word عند عناوين الفصول.');
     const project={kind:'research',title,cover:{student}} as Parameters<typeof coverPage>[0];
     const pages=[coverPage(project,t,rtl,null).replace(rtl?'بحث أكاديمي':'Academic Research Paper',rtl?'مستند دراسي':'Study document'),...layout.pages.map((page,i)=>pageFrame(page,title,'My Homework',i+2,total,t,DEFAULT_FORMAT,student))];
-    const pdf=new jsPDF({unit:'mm',format:'a4',compress:true});pdf.setProperties({title});
+    let pdf=new jsPDF({unit:'mm',format:'a4',compress:true});pdf.setProperties({title});
     for(let i=0;i<pages.length;i++){
       signal?.throwIfAborted();
       report('تصميم صفحة '+(i+1)+' من '+total);
       const image=await rasterize(pages[i],css,794,1123,1.75,'#fff',rtl?'rtl':'ltr','mp');
-      if(i)pdf.addPage();pdf.addImage(image,'JPEG',0,0,210,297,undefined,'FAST');
+      if(emitPart&&i>0&&i%100===0){
+        await emitPart(pdf.output('blob'));
+        pdf=new jsPDF({unit:'mm',format:'a4',compress:true});
+        pdf.setProperties({title});
+      }else if(i)pdf.addPage();
+      pdf.addImage(image,'JPEG',0,0,210,297,undefined,'FAST');
       if(preview&&i<3){const thumbnail=new Image();thumbnail.src=image;thumbnail.alt='صفحة '+(i+1);thumbnail.className='thumb';preview.append(thumbnail);}
     }
     return pdf.output('blob');

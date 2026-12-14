@@ -1,8 +1,8 @@
 import type { Conversion } from '../routes';
 
 export const conversionLimits = {
-  premium: { bytes: 15 * 1024 * 1024, characters: 90_000, words: 12_000, pages: 40 },
-  pdf: { bytes: 20 * 1024 * 1024, wordPages: 30, deckPages: 50, fullDeckPages: 100 },
+  premium: { bytes: 50 * 1024 * 1024, characters: 800_000, words: 100_000, pages: 200, slides: 200 },
+  pdf: { bytes: 60 * 1024 * 1024, maxPages: 500, batch: 100 },
 } as const;
 
 export const palettes = {
@@ -33,7 +33,7 @@ export function validateContent(blocks: TextBlock[]) {
   const text = blocks.map(block => block.text).join('\n').trim();
   if (!text) throw new Error('ضيف نص فيه محتوى عشان تبدأ.');
   if (text.length > conversionLimits.premium.characters || text.split(/\s+/).length > conversionLimits.premium.words) {
-    throw new Error('النص أكبر من الحد المتاح. اختار جزء أقصر من الملف.');
+    throw new Error('قسّم النص لأجزاء لحد 100 ألف كلمة و800 ألف حرف لكل جزء.');
   }
 }
 
@@ -45,4 +45,21 @@ export function selectedPages(first: number, last: number, total: number, limit:
     throw new Error(`اختار لحد ${limit} صفحة في العملية الواحدة.`);
   }
   return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+}
+
+// Ranges point into the original paste so switching parts cannot drop a boundary word.
+export function pasteRanges(value:string,words=conversionLimits.premium.words as number,chars=conversionLimits.premium.characters as number){
+  const ranges:{start:number;end:number}[]=[];
+  let start=0,count=0;
+  for(const match of value.matchAll(/\S+/gu)){
+    const end=match.index+match[0].length;
+    if(count>=words||end-start>chars){
+      if(match.index>start)ranges.push({start,end:match.index});
+      start=match.index;
+      count=0;
+    }
+    count++;
+  }
+  if(start<value.length)ranges.push({start,end:value.length});
+  return ranges;
 }
