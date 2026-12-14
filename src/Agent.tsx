@@ -711,12 +711,13 @@ export default function Agent({
     setup && setup.step > 0
       ? configure({ ...setup, step: setup.step - 1 })
       : leave(!project);
-  const shown =
-    busy || project
-      ? []
-      : setup
-        ? log.filter((m) => !m.me).slice(-2)
-        : log;
+  // A project has its own workspace view. Everywhere else the conversation stays
+  // on screen, including while a reply is being written.
+  const shown = project
+    ? []
+    : setup
+      ? log.filter((m) => !m.me).slice(-2)
+      : log;
   const working = project?.status === "working";
   const steps = ["المطلوب", "الغلاف", "التنسيق", "المراجعة"];
 
