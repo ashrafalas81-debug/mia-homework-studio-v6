@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { createClient } from '@supabase/supabase-js';
-import { SLIDE_LAYOUTS } from '../shared/model';
+import { SLIDE_LAYOUTS, decodeDeep } from '../shared/model';
 
 export interface BudgetDatabase {
   prepare(sql: string): { bind(...values: unknown[]): { first<T = Record<string, unknown>>(): Promise<T | null> } };
@@ -118,13 +118,13 @@ function normalizeSectionShape(s: any) {
   const tables = Array.isArray(s.tables)
     ? s.tables.map(normalizeTableShape).filter((t: any): t is NonNullable<typeof t> => !!t)
     : [];
-  return {
+  return decodeDeep({
     id: typeof s.id === 'string' && s.id.trim() ? s.id : crypto.randomUUID(),
     heading: s.heading.trim() || 'Section',
     paragraphs: paragraphs.length ? paragraphs : [{ text: s.heading.trim() || 'Content', sourceIds: [] }],
     tables,
     diagram: normalizeDiagramShape(s.diagram),
-  };
+  });
 }
 
 function normalizeSlideShape(s: any) {
@@ -154,7 +154,7 @@ function normalizeSlideShape(s: any) {
       };
     }
   }
-  return {
+  return decodeDeep({
     id: typeof s.id === 'string' && s.id.trim() ? s.id : crypto.randomUUID(),
     title: s.title.trim() || 'Slide',
     type: typeof s.type === 'string' && s.type.trim() ? s.type : 'concept',
@@ -167,7 +167,7 @@ function normalizeSlideShape(s: any) {
     imageQuery: typeof s.imageQuery === 'string' && s.imageQuery.trim() ? s.imageQuery.trim() : null,
     sourceIds: Array.isArray(s.sourceIds) ? s.sourceIds.map(String) : [],
     speakerNotes: typeof s.speakerNotes === 'string' ? s.speakerNotes : '',
-  };
+  });
 }
 
 /**
@@ -674,7 +674,8 @@ export class Provider implements AIProvider {
         422
       );
     return {
-      data: result.data,
+      // Decode HTML entities once here so names like "Björck" reach the page intact.
+      data: decodeDeep(result.data),
       usage: r.usage,
       model: r.model,
       provider: r.provider,

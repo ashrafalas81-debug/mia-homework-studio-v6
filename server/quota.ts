@@ -5,9 +5,9 @@
 import { createClient } from '@supabase/supabase-js';
 import { AIError, type Env } from './ai';
 
-export type QuotaKind = 'research' | 'deck' | 'edit';
-const DEFAULTS: Record<QuotaKind, number> = { research: 5, deck: 5, edit: 60 };
-const NAMES: Record<QuotaKind, string> = { research: 'أبحاث', deck: 'عروض', edit: 'تعديلات' };
+export type QuotaKind = 'research' | 'deck' | 'edit' | 'chat';
+const DEFAULTS: Record<QuotaKind, number> = { research: 5, deck: 5, edit: 60, chat: 400 };
+const NAMES: Record<QuotaKind, string> = { research: 'أبحاث', deck: 'عروض', edit: 'تعديلات', chat: 'رسائل' };
 const memory = new Map<string, number>();
 
 export function quotaLimit(env: Env, kind: QuotaKind) {
@@ -47,7 +47,7 @@ export async function takeQuota(env: Env, actor: string, kind: QuotaKind) {
 
 export async function readQuota(env: Env, actor: string) {
   const out: Record<string, { used: number | null; limit: number }> = {};
-  for (const kind of ['research', 'deck', 'edit'] as QuotaKind[]) {
+  for (const kind of ['research', 'deck', 'edit', 'chat'] as QuotaKind[]) {
     const key = `${kind}:${actor}:${today()}`;
     let used: number | null = null;
     if (env.DB) { try { const r: any = await env.DB.prepare('SELECT requests FROM mia_ai_quota WHERE actor_day = ?').bind(key).first(); used = r ? Number(r.requests) : 0; } catch { used = null; } }

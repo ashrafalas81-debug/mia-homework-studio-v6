@@ -510,25 +510,68 @@ export function used(p: Project) {
     .filter((s): s is Source => !!s);
 }
 
+/**
+ * Models sometimes return HTML-escaped text ("Bj&amp;#xf6;rck"), and a second pass of
+ * escaping turns it into "Bj&amp;amp;#xf6;rck". Decode until the string stops changing so
+ * names, accents and dashes reach the page as real characters.
+ */
+export function decodeEntities(input: string): string {
+  if (!input || !input.includes('&')) return input;
+  const named: Record<string, string> = {
+    amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—',
+    hellip: '…', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', deg: '°', plusmn: '±',
+    micro: 'µ', times: '×', middot: '·', shy: '',
+  };
+  let out = input;
+  for (let pass = 0; pass < 5 && out.includes('&'); pass++) {
+    const next = out.replace(/&(#[xX]?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/g, (match, body: string) => {
+      if (body[0] === '#') {
+        const hex = body[1] === 'x' || body[1] === 'X';
+        const code = parseInt(hex ? body.slice(2) : body.slice(1), hex ? 16 : 10);
+        return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : match;
+      }
+      const value = named[body.toLowerCase()];
+      return value === undefined ? match : value;
+    });
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+/** Decodes every string inside a section/slide-shaped object before it reaches a page. */
+export function decodeDeep<T>(value: T): T {
+  if (typeof value === 'string') return decodeEntities(value) as unknown as T;
+  if (Array.isArray(value)) return value.map(item => decodeDeep(item)) as unknown as T;
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = decodeDeep(v);
+    return out as T;
+  }
+  return value;
+}
+
 export function ref(s: Source, style: 'APA' | 'Vancouver' | 'Harvard') {
-  const a = s.authors.slice(0, 6).join(', ') || '[Authors not supplied]';
+  const a = decodeEntities(s.authors.slice(0, 6).join(', ')) || '[Authors not supplied]';
   const volIssue = [
     s.volume ? s.volume : '',
     s.issue ? `(${s.issue})` : '',
   ].join('');
   const locator = [volIssue, s.pages ? s.pages : ''].filter(Boolean).join(style === 'APA' ? ', ' : ':');
+  const title = decodeEntities(s.title || '');
+  const journal = decodeEntities(s.journal || '');
   if (style === 'Harvard') {
     const loc = [s.volume, s.issue ? `(${s.issue})` : '', s.pages ? ', pp. ' + s.pages : ''].filter(Boolean).join('');
-    return `${a} (${s.year || 'n.d.'}) '${s.title.replace(/\.$/, '')}', ${s.journal}${loc ? ', ' + loc : ''}. ${s.doi ? 'doi:' + s.doi : 'Available at: ' + s.url}.`.replace(/\s+/g, ' ').trim();
+    return `${a} (${s.year || 'n.d.'}) '${title.replace(/\.$/, '')}', ${journal}${loc ? ', ' + loc : ''}. ${s.doi ? 'doi:' + s.doi : 'Available at: ' + s.url}.`.replace(/\s+/g, ' ').trim();
   }
   if (style === 'APA') {
-    const journalPart = [s.journal, locator].filter(Boolean).join(', ');
-    return `${a} (${s.year || 'n.d.'}). ${s.title}${s.title.endsWith('.') ? '' : '.'} ${journalPart}${journalPart.endsWith('.') ? '' : '.'} ${
+    const journalPart = [journal, locator].filter(Boolean).join(', ');
+    return `${a} (${s.year || 'n.d.'}). ${title}${title.endsWith('.') ? '' : '.'} ${journalPart}${journalPart.endsWith('.') ? '' : '.'} ${
       s.doi ? 'https://doi.org/' + s.doi : s.url
     }`.replace(/\s+/g, ' ').trim();
   }
   const vancLocator = [s.year || '[Year unavailable]', locator].filter(Boolean).join(';');
-  return `${a}. ${s.title}${s.title.endsWith('.') ? '' : '.'} ${s.journal}. ${vancLocator}. ${
+  return `${a}. ${title}${title.endsWith('.') ? '' : '.'} ${journal}. ${vancLocator}. ${
     s.doi ? 'doi:' + s.doi + '. ' : ''
   }${s.pmid ? 'PMID: ' + s.pmid + '. ' : ''}${s.url}`.replace(/\s+/g, ' ').trim();
 }

@@ -365,10 +365,9 @@ export async function buildPremiumPdf(p: V6Project, st: DocStyle, onProgress: (t
   const front = L.f.toc ? 2 : 1;
   const total = L.pages.length + front;
   const label = L.rtl ? (p.kind === 'lab' ? 'تقرير معملي' : p.ro?.assignment ? 'تكليف دراسي' : 'بحث أكاديمي') : (p.kind === 'lab' ? 'Laboratory Report' : p.ro?.assignment ? 'Assignment' : 'Research Paper');
-  let image = p.coverImage ?? null;
-  if (p.coverImage === undefined) {
-    try { image = (await findImage(p.queries?.[0] || p.title))?.data || null; } catch { image = null; }
-  }
+  // Only a picture the student picked. An automatic stock photo on an unrelated
+  // topic (a gym shot on a wound-classification cover) reads as a mistake.
+  const image = p.coverImage ?? null;
   const style = `${await fontCss({ headingFont: L.t.heading, bodyFont: L.t.body } as any, true)}\n${css(L.t, L.k, L.rtl)}
 ${L.f.css || ''}`;
   const htmlPages = [

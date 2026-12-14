@@ -907,7 +907,7 @@ function DocPreview({ p, selected, select }: { p: V6Project; selected: number | 
         return (
           <section key={i} className={'doc-sec' + (selected === i ? ' sel' : '') + (s ? '' : ' pending')} onClick={() => select(selected === i ? null : i)}>
             <h2>{(() => { const n = (p.sections || []).slice(0, i + 1).filter((x, j) => !(j === 0 && x && /^(abstract|summary|الملخص|ملخص)/i.test(x.heading))).length; const lab = sectionLabel(n, p.docFormat || DEFAULT_FORMAT, rtl); return lab && !(i === 0 && /^(abstract|summary|الملخص|ملخص)/i.test(s?.heading || o.heading)) ? <span className="num">{lab}</span> : null; })()}{s?.heading || o.heading}</h2>
-            {!s ? <Skeleton lines={5} /> : <>
+            {!s ? (p.status === 'working' ? <Skeleton lines={5} /> : <p className="doc-missing">الجزء ده ما اكتملش. اكتب «كمّل» في الشات وأنا أعمله تاني.</p>) : <>
               {s.paragraphs.map((x, k) => {
                 const ps = parts(x.text);
                 const tail = cited('', x.sourceIds, used, style).trim();

@@ -46,17 +46,25 @@ export async function pool<T>(items: T[], n: number, fn: (item: T, i: number) =>
   return errors;
 }
 
-async function retry<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (error) {
-    const e = error as Error & { status?: number; code?: string };
-    const transient = e instanceof TypeError || [502, 503, 504].includes(e.status ?? 0)
-      || e.code === 'CAPACITY_LIMIT';
-    if (e.name === 'AbortError' || !transient || ['PAID_DISABLED', 'QUOTA_UNAVAILABLE', 'NO_SOURCES', 'VISION_UNAVAILABLE'].includes(e.code ?? '')) throw error;
-    await new Promise(resolve => setTimeout(resolve, 1200));
-    return fn();
+const HARD_STOP = ['PAID_DISABLED', 'QUOTA_UNAVAILABLE', 'QUOTA_REACHED', 'NO_SOURCES', 'VISION_UNAVAILABLE', 'AUTH_REQUIRED'];
+
+/** Retries a step the student should never have to retry by hand: three tries, widening gaps. */
+async function retry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let last: unknown;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      last = error;
+      const e = error as Error & { status?: number; code?: string };
+      const transient = e instanceof TypeError
+        || [429, 500, 502, 503, 504].includes(e.status ?? 0)
+        || ['CAPACITY_LIMIT', 'PROVIDER_UNAVAILABLE', 'MODEL_UNAVAILABLE', 'NO_COMPATIBLE_PROVIDER', 'INVALID_OUTPUT', 'OUTPUT_LIMIT', 'MODEL_OVER_BUDGET'].includes(e.code ?? '');
+      if (e.name === 'AbortError' || !transient || HARD_STOP.includes(e.code ?? '') || attempt === attempts - 1) throw error;
+      await new Promise(resolve => setTimeout(resolve, 900 * 2 ** attempt + Math.round(Math.random() * 400)));
+    }
   }
+  throw last;
 }
 
 const ar = (p: V6Project) => (p.ro?.language || p.dk?.language) === 'Arabic';
@@ -145,11 +153,26 @@ async function completeResearch(ctx: Ctx) {
   const missing = p.sections!.flatMap((section, i) => section ? [] : [i]);
   let done = outline.length - missing.length;
   ctx.progress(`بكتب الأجزاء مع بعض… ${done}/${outline.length}`);
-  const errors = await pool(missing, 4, async i => {
+  // Three at a time keeps the provider happy; each section already retries itself.
+  const errors = await pool(missing, 3, async i => {
     await writeSection(ctx, i, per[i]);
     ctx.progress(`بكتب الأجزاء مع بعض… ${++done}/${outline.length}`);
   });
-  finishResearch(ctx, errors.length);
+  // Anything still missing gets a second, slower pass so the student is not asked to press «كمّل».
+  let failed = errors.length;
+  if (failed && !ctx.signal.aborted) {
+    const still = ctx.get().sections!.flatMap((section, i) => section ? [] : [i]);
+    if (still.length) {
+      ctx.progress(`بصلّح ${still.length} أجزاء ما اكتملتش…`);
+      await new Promise(resolve => setTimeout(resolve, 2200));
+      const second = await pool(still, 2, async i => {
+        await writeSection(ctx, i, per[i]);
+        ctx.progress(`بصلّح الأجزاء الناقصة… ${++done}/${outline.length}`);
+      });
+      failed = second.length;
+    } else failed = 0;
+  }
+  finishResearch(ctx, failed);
 }
 
 function finishResearch(ctx: Ctx, failed: number) {

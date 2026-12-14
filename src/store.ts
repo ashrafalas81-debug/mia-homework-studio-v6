@@ -125,8 +125,20 @@ export async function api(path: string, body: any, signal?: AbortSignal) {
       MODEL_OVER_BUDGET:'النماذج المتاحة لا تناسب حد التكلفة المضبوط للطلب. الشغل محفوظ؛ جرّب تقسيم الطلب.',
       BUDGET_EXHAUSTED:'المهمة دي أكبر من حد الصرف للعملية الواحدة. صغّر الطلب أو ارفع PAID_MAX_OPERATION_USD.',
       PAID_DISABLED:'المفتاح المدفوع مش مفعّل على السيرفر. فعّل OPENROUTER_ENABLED و PAID_LEDGER_OPTIONAL.',
+      OUTPUT_LIMIT:'الرد طلع أطول من المسموح المرة دي. جرّب تاني، أو صغّر الطلب شوية.',
+      QUOTA_REACHED:'خلصت حصتك اليومية من المهمة دي. بتتجدد بكرة الساعة 2 الصباح.',
+      AUTH_REQUIRED:'الجلسة انتهت. سجّل الدخول تاني من نفس المتصفح.',
+      OPERATION_FAILED:'حصلت مشكلة مؤقتة في التنفيذ. شغلك محفوظ؛ جرّب تاني.',
+      ORIGIN_DENIED:'الطلب جاي من صفحة تانية. افتح التطبيق من نفس اللينك وجرّب تاني.',
+      INVALID_AUDIO:'التسجيل مش واضح أو طويل. جرّب تسجيل أقصر.',
     };
-    throw Object.assign(new Error(arabic && messages[j.error] ? messages[j.error] : j.message || 'Request failed.'), { status: r.status, code: j.error });
+    const raw = j.message || 'Request failed.';
+    // A student should never read a provider's English error. Fall back to a plain Arabic line.
+    const looksEnglish = !/[\u0621-\u064A]/.test(raw) && /[A-Za-z]/.test(raw);
+    const text = arabic && messages[j.error] ? messages[j.error]
+      : arabic && looksEnglish ? 'حصلت مشكلة مؤقتة. شغلك محفوظ؛ جرّب تاني بعد لحظة.'
+      : raw;
+    throw Object.assign(new Error(text), { status: r.status, code: j.error });
   }
   return j;
 }

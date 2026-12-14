@@ -107,6 +107,8 @@ export default function Agent({
     picker = useRef<HTMLInputElement>(null);
   const partial = useRef(new WeakSet<File>());
   const cache = useRef(new WeakMap<File, string>());
+  /** The home conversation, kept so follow-up questions keep their context. */
+  const thread = useRef<{ role: 'user' | 'assistant'; content: string }[]>([]);
   const say = (text: string, body?: ReactNode, me = false) =>
     setLog((old) => [...old, { text, body, me }]);
   useEffect(() => {
@@ -116,6 +118,7 @@ export default function Agent({
   useEffect(() => () => control.current?.abort(), []);
   function reset() {
     if (control.current) return;
+    thread.current = [];
     select("");
     focusOn(undefined);
     setLog([]);
@@ -141,6 +144,117 @@ export default function Agent({
         ? ["edit", "convert", "pdf", "review", "scan"]
         : ["edit", "convert", "review", "deck"];
   }
+  /* ── Chat first: answer the question, then offer the file ── */
+  type Offer = {
+    kind: Kind;
+    title: string;
+    pages: number;
+    slides: number;
+    language: 'Arabic' | 'English';
+    references: number;
+  };
+  const offerLabel = (o: Offer) =>
+    [
+      o.kind === 'deck' ? 'عرض PowerPoint' : o.kind === 'lab' ? 'تقرير معمل' : 'ملف بحث',
+      o.kind === 'deck' ? (o.slides || 10) + ' شرائح' : o.kind === 'research' ? (o.pages || 4) + ' صفحات' : '',
+      o.language === 'Arabic' ? 'عربي' : 'English',
+      o.references ? o.references + ' مرجع' : 'بدون مراجع',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+  async function converse(message: string) {
+    if (control.current) return;
+    const ctl = new AbortController();
+    control.current = ctl;
+    say(message, undefined, true);
+    write('');
+    toggle(false);
+    suggest([]);
+    focusOn(undefined);
+    progress('بفكر…');
+    try {
+      const history = [...thread.current, { role: 'user' as const, content: message }].slice(-12);
+      const r = await api('v6/chat', { messages: history }, ctl.signal);
+      ctl.signal.throwIfAborted();
+      const reply = String(r.reply || '')
+        .replace(/\*\*/g, '')
+        .trim();
+      thread.current = [...history, { role: 'assistant' as const, content: reply }].slice(-12);
+      const offer: Offer | undefined =
+        r.offer && r.offer !== 'none'
+          ? {
+              kind: r.offer as Kind,
+              title: String(r.title || '').trim(),
+              pages: Number(r.pages) || 0,
+              slides: Number(r.slides) || 0,
+              language: r.language === 'English' ? 'English' : 'Arabic',
+              references: Number(r.references) || 0,
+            }
+          : undefined;
+      say(
+        reply || 'قولّي أكتر عن اللي محتاجه.',
+        offer ? (
+          <div className="ag-offer">
+            <button className="ag-primary" onClick={() => launchOffer(offer)}>
+              اعمله ملف
+            </button>
+            <button onClick={() => tune(offer)}>أعدّل التفاصيل الأول</button>
+            <small>{offerLabel(offer)}</small>
+          </div>
+        ) : undefined,
+      );
+      if (Array.isArray(r.followUps) && r.followUps.length)
+        suggest(
+          r.followUps
+            .slice(0, 3)
+            .map((t: string) => [
+              t,
+              () => void submit(undefined, [], undefined, t),
+            ] as Choice),
+        );
+    } catch (e) {
+      if (!ctl.signal.aborted)
+        say((e as Error).message || 'مش قادر أرد دلوقتي. جرّب تاني.');
+    } finally {
+      control.current = null;
+      progress('');
+    }
+  }
+  /** Turns the offer into a brief the generator can run as-is. */
+  function briefFor(o: Offer): Brief {
+    const request = thread.current
+      .filter((m) => m.role === 'user')
+      .map((m) => m.content)
+      .join('\n');
+    const b = begin(o.kind === 'deck' ? 'deck' : 'research', request || o.title, '');
+    if (o.title) b.title = o.title;
+    const count = o.kind === 'deck' ? o.slides : o.pages;
+    if (count) b.n = count;
+    b.lang = o.language;
+    b.refs = o.references;
+    b.output = o.kind === 'deck' ? 'pptx' : 'pdf';
+    return b;
+  }
+  function launchOffer(o: Offer) {
+    if (control.current) return;
+    const b = briefFor(o);
+    if (issue(b)) {
+      configure(b);
+      return;
+    }
+    const p = applyBrief(create(o.kind === 'lab' ? 'lab' : b.kind, b.title.trim()), b);
+    if (o.kind === 'lab' && p.ro) p.ro.path = 'lab';
+    configure(undefined);
+    attach([]);
+    select(p.id);
+    say('بدأت ' + (b.kind === 'deck' ? 'العرض' : 'الملف') + ': ' + b.title);
+    start(p);
+  }
+  function tune(o: Offer) {
+    configure(briefFor(o));
+  }
+
   function add(list: File[]) {
     toggle(false);
     const fs = [...files, ...list];
@@ -244,6 +358,11 @@ export default function Agent({
       toggle(false);
       say("الملف جاهز. اختار خطوة أو اكتب المطلوب.");
       suggest([]);
+      return;
+    }
+    // Chat first: plain text with nothing attached is a conversation, not a form.
+    if (!chosen && !prev && !project && !setup && !focus && !fs.length && message) {
+      void converse(message);
       return;
     }
     if (project && !chosen && message) {
@@ -632,8 +751,8 @@ export default function Agent({
               <div className="ag-logo">
                 M<span>✦</span>
               </div>
-              <h1>هنشتغل على إيه؟</h1>
-              <p>اكتب المطلوب أو ابعت صورة تعليمات الدكتور.</p>
+              <h1>اسألني أي حاجة</h1>
+              <p>سؤال في المنهج، أو ملف مذاكرة أو بحث أو عرض — اكتب اللي محتاجه.</p>
             </section>
           )}
           {setup && !busy && (
@@ -695,7 +814,9 @@ export default function Agent({
             />
           ) : (
             <div className="ag-chips">
-              {empty && <button onClick={()=>go("/generate")}>Generate File</button>}
+              {empty && (
+                <button onClick={() => go("/generate")}>ملف من نص طويل</button>
+              )}
               {actions.map(([label, fn]) => (
                 <button key={label} onClick={fn}>
                   {label}
@@ -831,7 +952,7 @@ export default function Agent({
                 ? "اطلب تعديل على المشروع…"
                 : pending || setup
                   ? "اكتب ردك…"
-                  : "اكتب طلبك هنا…"
+                  : "اكتب سؤالك أو طلبك…"
             }
             value={text}
             onPaste={(e) => {
