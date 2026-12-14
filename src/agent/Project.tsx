@@ -353,12 +353,14 @@ export function Delivery({
   stop,
   deck,
   close,
+  review,
 }: {
   p: V6Project;
   open: () => void;
   stop: () => void;
   deck: () => void;
   close: () => void;
+  review:(message:string)=>void;
 }) {
   const [status, report] = useState(""),
     [busy, setBusy] = useState(false);
@@ -403,8 +405,8 @@ export function Delivery({
         <span>{p.lastError || "التنفيذ اتوقف. افتح المشروع لاستكماله."}</span>
       ) : (
         <>
-          <span>
-            {p.messages.at(-1)?.content.slice(0, 500).replace(/\*\*/g, "")}
+          <span style={{whiteSpace:"pre-line"}}>
+            {p.messages.at(-1)?.content.slice(0, 3000).replace(/\*\*/g, "")}
           </span>
           {slides && <small>الصور المضافة على الشرائح · {p.slides?.filter(s=>s.html.includes("data:image/")).length} من {p.slides?.length}
           {p.slides?.some(s=>s.visualReview==="needs-image") && <> · راجع صور الشرائح {p.slides.flatMap((s,i)=>s.visualReview==="needs-image"?[i+1]:[]).join("، ")}</>}</small>}
@@ -412,7 +414,9 @@ export function Delivery({
             <summary>فحص مبدئي قبل التنزيل</summary>
             {[inspect(parts || [], p), ...researchReview(p)].join("\n")}
           </details>
-          {items.map((k) => (
+          {slides&&<button disabled={busy} onClick={()=>review("راجع الشرائح")}>راجع الشرائح</button>}
+          {slides && p.slides?.some(s=>!s.custom && s.data && s.data.items.map(x=>x.text).join(" ").split(/\s+/).length>65) && <button disabled={busy} onClick={()=>review("اختصر الشرائح الكثيفة")}>اختصر الشرائح الكثيفة</button>}
+          {(slides?[...items,"editable"]:items).map((k) => (
             <button
               key={k}
               className="ag-primary"

@@ -472,7 +472,7 @@ export default function Agent({
         );
         return;
       }
-      if (fs.length > 1 && ["convert", "edit", "coach"].includes(task)) {
+      if (fs.length > 1 && ["convert", "edit", "coach"].includes(task) && !(task==="convert" && fs.every(image))) {
         say("اختار ملف واحد للمهمة دي. احذف الباقي من شريط المرفقات.");
         return;
       }
@@ -675,11 +675,13 @@ export default function Agent({
               p={project}
               open={() => go("/projects/" + project.id)}
               stop={() => stop(project.id)}
+              review={(message)=>change(project.id,message)}
               close={() => leave()}
               deck={() => fromResearch(project)}
             />
           ) : (
             <div className="ag-chips">
+              {empty && <button onClick={()=>go("/generate")}>Generate File</button>}
               {actions.map(([label, fn]) => (
                 <button key={label} onClick={fn}>
                   {label}

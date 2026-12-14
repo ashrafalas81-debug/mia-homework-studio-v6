@@ -503,6 +503,31 @@ async function editCover(ctx: Ctx, message: string, instruction: string) {
 export async function handleMessage(ctx: Ctx, message: string, selected: number | null, attachments: { name: string; text: string; image?: string }[] = []) {
   const p = ctx.get();
   const deck = p.kind === 'deck';
+  if(deck && /^(اختصر الشرائح الكثيفة|shorten dense slides)$/i.test(message.trim())){
+    const dense=(p.slides||[]).flatMap((s,i)=>s.status==='done' && !s.custom && s.data && s.data.items.map(x=>x.text).join(' ').split(/\s+/).length>65?[i]:[]);
+    if(!dense.length)return ctx.say('مفيش شرائح عادية محتاجة اختصار.');
+    snapshot(ctx,'اختصار الشرائح الكثيفة');
+    for(const batch of chunks(dense,4)){
+      ctx.progress('باختصر الشرائح '+batch.map(i=>i+1).join('، '));
+      await fillBatch(ctx,batch,'Shorten body to under 55 words total. Keep title, layout, language, scientific terms, citations, numbers and key meaning. Move extra detail to notes.');
+    }
+    return ctx.say('راجعت نص '+dense.length+' شريحة. تقدر تكتب تراجع لاستعادة النسخة السابقة.');
+  }
+  if(deck && /^(راجع الشرائح|راجع العرض|review slides)$/i.test(message.trim())){
+    const issues:string[]=[];
+    const seen=new Set<string>();
+    for(const [i,s] of (p.slides||[]).entries()){
+      const title=(s.data?.title||s.plan.title).trim().toLowerCase();
+      const reasons=[];
+      if(s.status!=='done')reasons.push('غير مكتملة');
+      if(s.visualReview==='needs-image')reasons.push('محتاجة صورة مطابقة');
+      if(seen.has(title))reasons.push('عنوان مكرر');
+      seen.add(title);
+      if(s.data && s.data.items.map(x=>x.text).join(' ').split(/\s+/).length>65)reasons.push('نص كثيف');
+      if(reasons.length)issues.push((i+1)+' · '+reasons.join('، '));
+    }
+    return ctx.say(issues.length?'راجع الشرائح دي\n'+issues.join('\n')+'\nاكتب مثلًا «اختصر الشريحة ٣» أو «غيّر صورة الشريحة ٥».':'الفحص المبدئي خلص. العناوين مختلفة والشرائح مكتملة.');
+  }
   if ((deck || !p.outline?.length || p.sections?.some(section => !section)) && /^(كمل|كمّل|continue|resume|كمله|كملها)\s*$/i.test(message.trim())) return deck ? resumeDeck(ctx) : resumeResearch(ctx);
   if (/^(تراجع|ارجع|رجّع|رجع|رجعها|undo)(\s|$|[.!،])/i.test(message.trim())) return undo(ctx);
 

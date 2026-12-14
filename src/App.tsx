@@ -121,7 +121,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     const name = view.name === 'form' ? PATHS.find(path => path.kind === view.kind)?.title
-      : view.name === 'edit' ? 'عدّل ملفك' : view.name === 'generate' ? 'إنشاء PDF أو Word'
+      : view.name === 'edit' ? 'عدّل ملفك' : view.name === 'generate' ? 'إنشاء ملف'
       : view.name === 'convert' ? 'تحويل الملفات' : view.name === 'review' ? 'راجع شغلي' : view.name === 'files' ? 'ملفاتي' : undefined;
     document.title = name ? `${name} | Homework Studio` : 'My Homework Studio';
   }, [view]);
@@ -862,7 +862,7 @@ function Downloads({ p, busy }: { p: V6Project; busy: boolean }) {
     <div className="dl">
       <button className="primary" disabled={busy || !!work} onClick={() => setOpen(o => !o)}>{work || (p.status === 'error' ? '⬇ تحميل المسودة' : '⬇ تحميل')}</button>
       {open && <div className="dl-menu" onClick={e => e.stopPropagation()}>
-        {deck ? <><button onClick={() => act('pptx')}>🎞️ PowerPoint (.pptx)</button><button onClick={() => act('pdf')}>📕 PDF</button></>
+        {deck ? <><button onClick={() => act('pptx')}>🎞️ PowerPoint (.pptx)</button><button onClick={()=>act('editable')}>PowerPoint قابل للتعديل</button><button onClick={() => act('pdf')}>📕 PDF</button></>
           : <><button onClick={() => act('premium')}>✨ PDF Premium<small>تصميم كامل</small></button><button onClick={() => act('pdf')}>📄 PDF كلاسيكي<small>نص قابل للنسخ</small></button><button onClick={() => act('word')}>📘 Word (.docx)<small>للتعديل في Word</small></button></>}
       </div>}
     </div>

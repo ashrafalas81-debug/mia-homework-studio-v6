@@ -19,6 +19,14 @@ export async function renderPowerPoint(file: File, signal: AbortSignal) {
     body: JSON.stringify({ size: file.size }),
   });
   const access = await session.json().catch(() => null);
+  if(session.status===503){
+    const blob=await (await import('./simpleDeck')).simpleDeck(file,signal).catch(()=>undefined);
+    signal.throwIfAborted();
+    if(blob){
+      const pdf=await openPdf(new File([blob],'slides.pdf',{type:'application/pdf'}),signal,30*1024*1024);
+      return {blob,pdf,count:pdf.document.numPages,approximate:true};
+    }
+  }
   if (!session.ok || !access?.url || !access?.ticket)
     throw new Error(access?.message || 'تعذّر تجهيز تصريح رفع العرض.');
   const response = await fetch(access.url,  {

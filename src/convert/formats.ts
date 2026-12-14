@@ -2,17 +2,19 @@ import { filename } from '../files';
 import { conversionLimits, makeTextBlocks, selectedPages, validateContent } from './options';
 
 export const formats = {
+  png:['صور PNG','كل صفحة كصورة عالية الدقة.'],
+  jpg:['صور JPG','صور أصغر للمشاركة.'],
   pdf: ['PDF منسّق', 'مستند بتنسيق موحّد.'],
   'pdf-original': ['PDF بشكل العرض', 'بيحافظ على ترتيب الشرائح. الخطوط غير المتاحة ممكن تتبدل.'],
-  'word-text': ['Word قابل للتعديل', 'بيستخرج النص المتاح. الصور والجداول ممكن تحتاج مراجعة.'],
+  'word-text': ['Word قابل للتعديل', 'بيستخرج النص المتاح. راجع الصور والجداول. للحفاظ على الشكل اختار Word بالشكل الأصلي.'],
   'word-image': ['Word بالشكل الأصلي', 'كل صفحة أو شريحة كصورة.'],
   pptx: ['PowerPoint', 'كل صفحة كصورة على شريحة.'],
 } as const;
 export type Format = keyof typeof formats;
 export const outputs: Record<string, readonly Format[]> = {
-  txt: ['pdf', 'word-text'], md: ['pdf', 'word-text'],
-  docx: ['pdf'], pdf: ['pptx', 'word-image', 'word-text'],
-  pptx: ['pdf-original', 'word-image', 'word-text'],
+  txt: ['pdf','word-text','pptx'], md: ['pdf','word-text','pptx'],
+  docx: ['pdf','pptx','png','jpg'], pdf: ['pptx', 'word-image', 'word-text','png','jpg'],
+  pptx: ['pdf-original', 'word-image', 'word-text','png','jpg'],
 };
 
 export type Output = { blob: Blob; name: string; detail: string };
@@ -39,11 +41,17 @@ export async function convert({ file, text, format, first, last, palette, signal
       return {blob,name:name+'.docx',detail:empty.length?'شرائح بدون نص قابل للاستخراج: '+empty.join('، '):units.length+' شريحة'};
     }
     const { renderPowerPoint, slidesToWord } = await import('./powerpoint');
-    const { blob, pdf, count } = await renderPowerPoint(file, signal);
+    const { blob, pdf, count, approximate } = await renderPowerPoint(file, signal);
+    const note=approximate?' · تحويل محلي تقريبي، راجع الخطوط والتنسيق والصور قبل التسليم.':'';
     try {
-      if (format === 'pdf-original') return { blob, name: name + '.pdf', detail: count + ' صفحة' };
+      if (format === 'pdf-original') return { blob, name: name + '.pdf', detail: count + ' صفحة'+note };
+      if(format==='png'||format==='jpg'){
+        const pages=selectedPages(first,last??count,count,100);
+        const result=await (await import('./generate')).pageImages(pdf.document,pages,format,name,signal,report);
+        return {...result,detail:result.detail+note};
+      }
       const word = await slidesToWord(pdf.document, signal, report);
-      return { blob: word, name: name + '.docx', detail: count + ' شريحة من الأصل' };
+      return { blob: word, name: name + '.docx', detail: count + ' شريحة من الأصل'+note };
     } finally {
       await pdf.close();
     }
@@ -55,6 +63,7 @@ export async function convert({ file, text, format, first, last, palette, signal
       const limit = format === 'pptx' ? (last === undefined && first === 1 ? conversionLimits.pdf.fullDeckPages : conversionLimits.pdf.deckPages) : conversionLimits.pdf.wordPages;
       const pages = selectedPages(first, last ?? pdf.document.numPages, pdf.document.numPages, limit);
       const out = name + (pages.length === pdf.document.numPages ? '' : '-' + first + '-' + pages.at(-1));
+      if(format==='png'||format==='jpg')return await (await import('./generate')).pageImages(pdf.document,pages,format,out,signal,report);
       if (format === 'pptx') return { blob: await pdfToDeck(pdf.document, pages, title, signal, report), name: out + '.pptx', detail: pages.length + ' شريحة' };
       if (format === 'word-image') {
         const { slidesToWord } = await import('./powerpoint');
@@ -70,17 +79,19 @@ export async function convert({ file, text, format, first, last, palette, signal
     const { premium } = await import('../../file-studio/premium');
     const theme = { university: 'academic', clinical: 'modern', simple: 'clinical' } as const;
     const blob = await premium(file, '', title, theme[palette], '', progress, undefined, undefined, signal);
+    if(format!=='pdf')return convert({file:new File([blob],name+'.pdf',{type:'application/pdf'}),text:'',format,first,last,palette,signal,progress});
     return { blob, name: name + '.pdf', detail: 'PDF منسّق' };
   }
   const blocks = file
     ? (await (await import('./premium')).readPremiumFile(file))
     : { blocks: makeTextBlocks(text), notes: [] };
+  validateContent(blocks.blocks);
+  if(format==='pptx')return (await import('./generate')).textSlides(blocks.blocks,name,signal);
   if (format === 'pdf') {
     const { buildPremium } = await import('./premium');
     const result = await buildPremium(title, blocks.blocks, palette, 16, signal, progress);
     return { blob: result.blob, name: name + '.pdf', detail: [result.pages + ' صفحة', ...blocks.notes].join(' · ') };
   }
-  validateContent(blocks.blocks);
   const { Document, HeadingLevel, Packer, Paragraph } = await import('docx');
   const children = blocks.blocks.map(block => new Paragraph({
     text: block.text, bidirectional: /[\u0600-\u06ff]/.test(block.text), spacing: { after: 140 },

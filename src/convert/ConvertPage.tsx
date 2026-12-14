@@ -10,9 +10,9 @@ const legacy: Record<Conversion, string> = {
   'pdf-to-powerpoint': 'pdf', 'powerpoint-to-file': 'pptx',
 };
 
-export default function ConvertPage({ initial,tool, go }: {initial?:File; tool?: Conversion; generate: boolean; go: (path: string) => void }) {
+export default function ConvertPage({ initial,tool, generate, go }: {initial?:File; tool?: Conversion; generate: boolean; go: (path: string) => void }) {
   const [step, setStep] = useState(0);
-  const [mode, setMode] = useState<'file' | 'text'>('file');
+  const [mode, setMode] = useState<'file' | 'text'>(generate?'text':'file');
   const [file, setFile] = useState<File | null>(initial||null);
   const [text, setText] = useState('');
   const [format, setFormat] = useState<Format>();
@@ -25,6 +25,8 @@ export default function ConvertPage({ initial,tool, go }: {initial?:File; tool?:
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
   const ext = mode === 'text' ? 'txt' : file?.name.split('.').pop()?.toLowerCase() || '';
+  const words=text.trim().split(/\s+/).filter(Boolean).length;
+  const invalid=words>12000||text.length>90000;
   const choices = outputs[ext] || [];
   async function run() {
     if (!format || active.current) return;
@@ -49,11 +51,24 @@ export default function ConvertPage({ initial,tool, go }: {initial?:File; tool?:
   }
   return <main className="convert-page guided-page" id="main-content">
     <nav className="convert-nav"><a href="/" onClick={e => { e.preventDefault(); go('/'); }}>الرئيسية</a></nav>
-    <header className="convert-heading"><h1>حوّل ملف</h1></header>
+    <header className="convert-heading"><h1>{generate?'Generate File · إنشاء ملف':'حوّل ملف'}</h1></header>
     <section className="convert-panel guided-panel">
-      <Steps titles={['المحتوى', 'الصيغة', 'التنزيل']} current={step} />
-      {step > 0 && <p className="guided-summary"><bdi>{mode === 'text' ? 'نص مكتوب' : file?.name}</bdi> <button disabled={!!progress} onClick={() => { setStep(0); setError(''); }}>تعديل</button></p>}
-      {step === 0 && <>
+      {!generate && <Steps titles={['المحتوى', 'الصيغة', 'التنزيل']} current={step} />}
+      {!generate && step > 0 && <p className="guided-summary"><bdi>{mode === 'text' ? 'نص مكتوب' : file?.name}</bdi> <button disabled={!!progress} onClick={() => { setStep(0); setError(''); }}>تعديل</button></p>}
+      {generate && step!==2 && <>
+        <h2>عايز الملف بأي صيغة؟</h2>
+        <div className="convert-list">{choices.map(choice=><button type="button" className="convert-option" key={choice} aria-pressed={format===choice} onClick={()=>{setFormat(choice);setError('')}}>
+          <strong>{choice==='word-text'?'Word':choice==='pptx'?'PowerPoint':'PDF'}</strong>
+          <span>{choice==='pptx'?'شرائح قابلة للتعديل من النص بالترتيب، لحد 50 شريحة':choice==='word-text'?'نص منسّق قابل للتعديل':formats[choice][1]}</span>
+        </button>)}</div>
+        {format && <>
+          <label>الصق المحتوى<textarea rows={9} dir="auto" value={text} onChange={e=>setText(e.target.value)} /></label>
+          <small>{words} / 12000 كلمة · {text.length} / 90000 حرف</small>
+          {invalid&&<p role="alert">قسّم النص لأجزاء أصغر.</p>}
+          <button className="primary" disabled={invalid||!words} onClick={run}>إنشاء الملف</button>
+        </>}
+      </>}
+      {!generate && step === 0 && <>
         <h2>ارفع الملف اللي معاك</h2>
         <div className="convert-switch">
           <button aria-pressed={mode === 'file'} onClick={() => { setMode('file'); setError(''); }}>ارفع ملف</button>
@@ -71,24 +86,25 @@ export default function ConvertPage({ initial,tool, go }: {initial?:File; tool?:
             setFile(message ? null : picked); setError(message);
           }} /></label>
           <small>{file ? <bdi>{file.name}</bdi> : (tool ? 'النوع المقترح ' + legacy[tool] : 'PDF · PPTX · DOCX · TXT · MD')}</small>
-        </> : <label>النص<textarea dir="auto" rows={7} maxLength={conversionLimits.premium.characters} value={text} onChange={e => setText(e.target.value)} /></label>}
+        </> : <label>النص<textarea dir="auto" rows={7}  value={text} onChange={e => setText(e.target.value)} /></label>}
         <button className="primary" disabled={mode === 'file' ? !file : !text.trim()} onClick={() => {
+          if(mode==='text'&&invalid){setError('الحد 12000 كلمة أو 90000 حرف.');return}
           setFormat(undefined); setFirst('1'); setLast(''); setError(''); setStep(1);
         }}>التالي</button>
       </>}
-      {step === 1 && <>
+      {!generate && step === 1 && <>
         <h2>تحوّله لإيه؟</h2>
         <div className="convert-list">{choices.map(choice =>
           <button className="convert-option" key={choice} aria-pressed={format === choice} onClick={() => { setFormat(choice); setError(''); }}>
-            <strong>{formats[choice][0]}</strong><span>{formats[choice][1]}</span>
+            <strong>{formats[choice][0]}</strong><span>{choice==='pptx'&&['txt','md'].includes(ext)?'شرائح نصية قابلة للتعديل':formats[choice][1]}</span>
           </button>
         )}</div>
         {format === 'pdf' && <label>التصميم<select value={palette} onChange={e => setPalette(e.target.value as Palette)}>
           {Object.entries(palettes).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
         </select></label>}
-        {ext === 'pdf' && format && <details className="cover-box">
+        {(ext === 'pdf' || (ext==='pptx' && (format==='png'||format==='jpg'))) && format && <details className="cover-box">
           <summary>اختيار صفحات محددة</summary>
-          <p>الحد {format === 'pptx' ? '٥٠ صفحة للنطاق أو ١٠٠ للملف الكامل' : '٣٠ صفحة'}.</p>
+          <p>الحد {format === 'pptx' ? '٥٠ صفحة للنطاق أو ١٠٠ للملف الكامل' : ext==='pptx'?'١٠٠ شريحة':'٣٠ صفحة'}.</p>
           <div className="convert-fields">
             <label>من صفحة<input type="number" min={1} value={first} onChange={e => setFirst(e.target.value)} /></label>
             <label>إلى صفحة<input type="number" min={1} value={last} onChange={e => setLast(e.target.value)} /></label>

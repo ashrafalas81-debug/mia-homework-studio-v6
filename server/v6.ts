@@ -475,10 +475,10 @@ v6.post('/deck/plan', async c => {
   // Large decks use numbered slots. A short array used to discard the whole plan.
   if(o.hybrid && o.slides >= 16 && c.env.MIA_MOCK_AI!=='true'){
     const keys=Array.from({length:o.slides},(_,i)=>'s'+(i+1));
-    const details=JSON.stringify({topic:o.topic,brief:o.content.slice(0,6000),sources:o.sources.slice(0,8).map(s=>[s.title,String(s.abstract||'').slice(0,200)])});
+    const details=JSON.stringify({topic:o.topic,brief:o.content,sources:o.sources.slice(0,8).map(s=>[s.title,String(s.abstract||'').slice(0,200)])});
     const ask=async (ids:string[],previous:string[])=>ai(c,z.object(Object.fromEntries(ids.map(k=>[k,z.string()]))).strict(),
       `Plan a ${o.slides}-slide ${o.language} lecture for ${o.audience}. Fill every requested slot. First slide cover, final slide closing. Each value must be "specific title | layout | one concrete teaching point". Up to 7 words in title and 17 in point. Vary layouts by meaning: cards for concepts, steps for sequences only, comparison for contrasts, cycle for loops, checklist for practice, image_points for structures. Use precise anatomical structure names in titles when relevant. Distinct learning objective per slide. No invented citations or numbers. Respect the brief and avoid repeats.`,
-      JSON.stringify({details,previous}),Math.max(1500,ids.length*95),'writer','low',undefined,.005,o.freeOnly);
+      JSON.stringify({details,previous}),Math.max(1500,ids.length*95),'writer','low',undefined,Math.min(.035,.005+new TextEncoder().encode(o.content).length*.00000023),o.freeOnly);
     const initial=await ask(keys,[]);
     const seen=new Set<string>();
     const parse=(raw:string,i:number)=>{

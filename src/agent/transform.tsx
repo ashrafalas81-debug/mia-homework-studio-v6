@@ -26,7 +26,8 @@ export async function transform({
     const target =
       extra?.target ||
       prev?.target ||
-      route?.target ||
+      (/\bpng\b/i.test(prompt) ? "png" : /\bjpe?g\b/i.test(prompt) ? "jpg" : undefined) ||
+      (route?.target === "pdf" && ext(file)==="pptx" ? "pdf-original" : route?.target) ||
       (/^(pdf|بي دي اف)$/i.test(message)
         ? ext(file) === "pptx"
           ? "pdf-original"
@@ -73,12 +74,30 @@ export async function transform({
     result(out.blob, out.name, out.detail);
     return;
   }
-  if (task === "convert" && image(file) && !/(?:pdf|بي دي اف)/i.test(prompt)) {
+  if (task === "convert" && image(file)) {
+    if (!fs.every(image)) throw Error("اختار صور بس للتحويل مع بعض.");
+    const destination = extra?.target || route?.target ||
+      (/powerpoint|pptx?|بوربوينت|باور بوينت/i.test(prompt) ? "pptx" :
+       /word|وورد|ورد/i.test(prompt) ? "word-image" : /pdf|بي دي اف/i.test(prompt) ? "pdf" : "");
+    if(destination === "pptx" || destination === "word-text" || destination === "word-image"){
+      const blob = await pdfWork(fs,"images","","",progress);
+      const out = await convert({file:new File([blob],"Images.pdf",{type:"application/pdf"}),
+        format:destination==="pptx"?"pptx":"word-image",text:"",first:1,palette:"university",signal,progress});
+      result(out.blob,out.name,out.detail);
+      return;
+    }
+    if(destination==="pdf"){
+      const blob=await pdfWork(fs,"images","","",progress);
+      result(blob,"Images.pdf",fs.length+" صور");
+      return;
+    }
     ask(
-      { task: "pdf", request: "" },
-      "أقدر أجمع الصور في PDF أو أستخرج النص عشان تعدّله وتحوله لـ Word.",
+      { task: "convert", request: "" },
+      "تحب كل صورة في صفحة أو شريحة، ولا تستخرج النص؟",
       [
         ["صور إلى PDF", () => submit("pdf", fs, { op: "images" }, "")],
+        ["صور إلى Word", () => submit("convert",fs,{target:"word-image"},"")],
+        ["صور إلى PowerPoint", () => submit("convert",fs,{target:"pptx"},"")],
         ["استخراج النص", () => submit("scan", fs, undefined, "")],
       ],
     );
