@@ -716,7 +716,7 @@ export default function Agent({
       ? []
       : setup
         ? log.filter((m) => !m.me).slice(-2)
-        : log.filter((m) => !m.me);
+        : log;
   const working = project?.status === "working";
   const steps = ["المطلوب", "الغلاف", "التنسيق", "المراجعة"];
 
