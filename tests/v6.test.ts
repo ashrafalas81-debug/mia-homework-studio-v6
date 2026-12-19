@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { app } from '../server/app';
+import { _resetMemoryQuotasForTest } from '../server/quota';
 import { planBudget, sanitizeSlideHtml } from '../server/v6';
 import { distribute } from '../src/v6/engine';
 import type { ResearchOptions, V6Project } from '../src/v6/types';
@@ -77,12 +78,13 @@ it('spreads different sources across sections', () => {
   expect(parts.every(p => p.length === 6)).toBe(true);
 });
 
-it('enforces the daily research limit per student with a clear Arabic message', async () => {
+it('enforces the daily research limit on the shared local anonymous bucket with a clear Arabic message', async () => {
+  _resetMemoryQuotasForTest();
   const e = { ...env, DAILY_RESEARCH_LIMIT: '2' };
-  const go = () => app.fetch(new Request('http://x/api/v6/research/plan', { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '9.9.9.9' }, body: JSON.stringify(ro) }), e);
-  expect((await go()).status).toBe(200);
-  expect((await go()).status).toBe(200);
-  const r = await go();
+  const go = (ip: string) => app.fetch(new Request('http://x/api/v6/research/plan', { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(ro) }), e);
+  expect((await go('9.9.9.9')).status).toBe(200);
+  expect((await go('8.8.8.8')).status).toBe(200);
+  const r = await go('1.1.1.1');
   expect(r.status).toBe(429);
   expect(((await r.json()) as any).message).toContain('الحد اليومي');
 });
