@@ -20,7 +20,7 @@ import { ImagePicker, type PickedImage } from './v6/ImagePicker';
 import { curatedVisuals, planetNames, planetPortrait } from './v6/curatedVisuals';
 import { AssignmentReview } from './v6/AssignmentReview';
 import { visualPlan } from './v6/visualPlan';
-import { DEFAULT_DOC_STYLE, DEFAULT_FORMAT, DOC_THEMES, parts, sectionLabel, type DocFormat, type DocStyle, type DocTheme } from './v6/docDesign';
+import { DEFAULT_DOC_STYLE, DEFAULT_FORMAT, DOC_THEMES, displaySections, parts, sectionLabel, type DocFormat, type DocStyle, type DocTheme } from './v6/docDesign';
 import { exportDeckPdf, exportPptx, slideDocument, W, H } from './v6/slides';
 import type { DeckOptions, Figure, Kind, Msg, ResearchOptions, V6Project } from './v6/types';
 
@@ -757,6 +757,12 @@ function Workspace({ p, back, send, busy, stop, toDeck, act }: { p: V6Project; b
     window.addEventListener('mia-pick-image', on);
     return () => window.removeEventListener('mia-pick-image', on);
   }, []);
+  // A chat edit lands in the file: select the changed section so the student sees it.
+  useEffect(() => {
+    const on = (e: Event) => { const i = Number((e as CustomEvent).detail); if (Number.isInteger(i) && i >= 0) { setSelected(i); setTab('file'); setUnread(0); } };
+    window.addEventListener('mia-focus-section', on);
+    return () => window.removeEventListener('mia-focus-section', on);
+  }, []);
   const sendRef = useRef(send); sendRef.current = send;
   const busyRef = useRef(busy); busyRef.current = busy;
   useEffect(() => {
@@ -895,8 +901,17 @@ function DocPreview({ p, selected, select }: { p: V6Project; selected: number | 
   const used = projectReferences(p);
   const review = p.status === 'ready' ? researchReview(p, used.length) : [];
   const totalWords = (p.sections || []).reduce((n, s) => n + wordsIn(s), 0);
+  useEffect(() => {
+    if (selected === null) return;
+    document.querySelector(`[data-sec-index="${selected}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [selected]);
   if (!p.outline) return <div className="paper"><Skeleton lines={10} /></div>;
   const rtl = p.ro?.language === 'Arabic';
+  const visible = displaySections(
+    p.outline.map((o, i) => p.sections?.[i]?.heading || o.heading),
+    p.docFormat || DEFAULT_FORMAT,
+    rtl,
+  );
   return (
     <article className="paper" dir={rtl ? 'rtl' : 'ltr'}>
       <div className="paper-cover"><small>{p.kind === 'lab' ? 'Laboratory Report' : 'Academic Research Paper'}</small><h1>{p.title}</h1>{p.cover.student && <p>{p.cover.student}</p>}</div>
@@ -904,9 +919,10 @@ function DocPreview({ p, selected, select }: { p: V6Project; selected: number | 
       {review.map(message => <p key={message} role="status">{message}</p>)}
       {p.outline.map((o, i) => {
         const s = p.sections?.[i];
+        const meta = visible[i];
         return (
-          <section key={i} className={'doc-sec' + (selected === i ? ' sel' : '') + (s ? '' : ' pending')} onClick={() => select(selected === i ? null : i)}>
-            <h2>{(() => { const n = (p.sections || []).slice(0, i + 1).filter((x, j) => !(j === 0 && x && /^(abstract|summary|الملخص|ملخص)/i.test(x.heading))).length; const lab = sectionLabel(n, p.docFormat || DEFAULT_FORMAT, rtl); return lab && !(i === 0 && /^(abstract|summary|الملخص|ملخص)/i.test(s?.heading || o.heading)) ? <span className="num">{lab}</span> : null; })()}{s?.heading || o.heading}</h2>
+          <section key={i} data-sec-index={i} className={'doc-sec' + (selected === i ? ' sel' : '') + (s ? '' : ' pending')} onClick={() => select(selected === i ? null : i)}>
+            <h2>{meta?.label ? <span className="num">{meta.label}</span> : null}{s?.heading || o.heading}</h2>
             {!s ? (p.status === 'working' ? <Skeleton lines={5} /> : <p className="doc-missing">الجزء ده ما اكتملش. اكتب «كمّل» في الشات وأنا أعمله تاني.</p>) : <>
               {s.paragraphs.map((x, k) => {
                 const ps = parts(x.text);
