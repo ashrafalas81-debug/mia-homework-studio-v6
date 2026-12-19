@@ -35,6 +35,8 @@ const MARGINS = { narrow: { top: 80, bottom: 76, side: 60 }, normal: { top: 96, 
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV'];
 const AR_LETTERS = ['أ', 'ب', 'ج', 'د', 'هـ', 'و', 'ز', 'ح', 'ط', 'ي', 'ك', 'ل', 'م', 'ن', 'س'];
+export const UNNUMBERED_FIRST_RE = /^(abstract|summary|الملخص|ملخص)/i;
+
 export function sectionLabel(n: number, f: DocFormat, rtl: boolean) {
   switch (f.numbering) {
     case 'none': return '';
@@ -43,6 +45,59 @@ export function sectionLabel(n: number, f: DocFormat, rtl: boolean) {
     case 'letters': return rtl ? AR_LETTERS[n - 1] || String(n) : String.fromCharCode(64 + n);
     default: return String(n).padStart(2, '0');
   }
+}
+
+export type DisplaySection = {
+  index: number;
+  internalNumber: number;
+  displayNumber: number | null;
+  label: string;
+  heading: string;
+  plannerItem: string;
+};
+
+export function displaySections(
+  headings: string[],
+  format: DocFormat = DEFAULT_FORMAT,
+  rtl = false,
+): DisplaySection[] {
+  let visible = 0;
+  return headings.map((heading, index) => {
+    const unnumbered = index === 0 && UNNUMBERED_FIRST_RE.test(heading.trim());
+    const displayNumber = unnumbered ? null : ++visible;
+    const label = displayNumber === null ? '' : sectionLabel(displayNumber, format, rtl);
+    const plannerItem = displayNumber === null
+      ? `[Unnumbered] ${heading}`
+      : `[Section ${displayNumber}${label && label !== String(displayNumber) ? ` / ${label}` : ''}] ${heading}`;
+    return { index, internalNumber: index + 1, displayNumber, label, heading, plannerItem };
+  });
+}
+
+export function resolveDisplayTarget(displayNumber: number, sections: DisplaySection[]): number | null {
+  return sections.find(s => s.displayNumber === displayNumber)?.internalNumber ?? null;
+}
+
+export function formatVisibleSectionRef(
+  sec: Pick<DisplaySection, 'displayNumber' | 'label' | 'heading'>,
+  rtl = false,
+): string {
+  if (sec.displayNumber === null) return sec.heading;
+  const num = sec.label || String(sec.displayNumber);
+  return rtl ? `الجزء ${num} (${sec.heading})` : `Section ${num} (${sec.heading})`;
+}
+
+export function sectionExcerpt(
+  section: { paragraphs?: { text: string }[]; tables?: { title: string }[]; figure?: { caption: string } } | null | undefined,
+  maxLen = 140,
+): string {
+  if (!section) return '';
+  const raw = (section.paragraphs || []).map(p => p.text.trim()).filter(Boolean).join(' ')
+    || (section.tables || []).map(t => t.title.trim()).filter(Boolean).join(' ')
+    || section.figure?.caption?.trim()
+    || '';
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  return clean.length > maxLen ? clean.slice(0, maxLen).trimEnd() + '…' : clean;
 }
 
 /** Splits a paragraph into prose and bullet lists ("- " or "• " lines). */

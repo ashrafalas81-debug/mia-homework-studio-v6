@@ -12,7 +12,7 @@ import { fillImages } from './slides';
 import { visualPlan } from './visualPlan';
 import { embedCuratedImage } from './curatedVisuals';
 import { DEFAULT_STYLE, effectiveTheme, FONT_PAIRS, normalize, PALETTES, renderTemplate } from './templates';
-import { DEFAULT_DOC_STYLE, DEFAULT_FORMAT } from './docDesign';
+import { DEFAULT_DOC_STYLE, DEFAULT_FORMAT, displaySections, formatVisibleSectionRef, sectionExcerpt } from './docDesign';
 import { filesFor } from './exportFile';
 import type { DeckTheme, Figure, Msg, SlideState, V6Project } from './types';
 
@@ -595,9 +595,16 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
     headings: p.ro?.requiredHeadings || [], references: p.sources.slice(0, 40).map(source => source.title.slice(0, 300)),
     cover: JSON.stringify(p.cover || {}).slice(0, 2000), hasCoverImage: !!p.coverImage,
   };
+  const plannerItems = deck
+    ? items
+    : displaySections(
+        p.outline!.map((o, i) => p.sections?.[i]?.heading || o.heading),
+        p.docFormat || DEFAULT_FORMAT,
+        p.ro?.language === 'Arabic',
+      ).map(s => s.plannerItem);
   let imageNumber = 0;
   const response = await post('edit/understand', {
-    batch: !deck, context, message, kind: p.kind, items, history, excerpts,
+    batch: !deck, context, message, kind: p.kind, items: plannerItems, history, excerpts,
     selected: selected === null ? null : selected + 1, state,
     files: filesFor(p), attachments: attachments.map(({ name, text, image }) => ({name, text: image ? '[Image ' + (++imageNumber) + ']' : text})), ...(image ? { image } : {}),
   }, ctx.signal);
@@ -651,6 +658,8 @@ async function editResearch(ctx: Ctx, steps: EditStep[], selected: number | null
     },
   };
   let changed = false;
+  let focusToken: number | null = null;
+  const rtl = draft.ro?.language === 'Arabic';
   for (const [index, step] of steps.entries()) {
     ctx.signal.throwIfAborted();
     ctx.progress(`بنفّذ طلبك · ${index + 1} من ${steps.length}`);
@@ -697,7 +706,46 @@ async function editResearch(ctx: Ctx, steps: EditStep[], selected: number | null
       await executeStep(staged, { ...step, action, targets }, step.instruction, currentSelection,
         step.action === 'insert_image' ? image : undefined, edit);
       if (step.action === 'pick_image') continue;
-      if (action === 'add') order.splice(targets[0] ?? order.length, 0, -index-1);
+      if (action === 'add') {
+        const insertAt = targets[0] ?? order.length;
+        order.splice(insertAt, 0, -index - 1);
+        const visibleAfter = displaySections(
+          draft.outline!.map((o, i) => draft.sections?.[i]?.heading || o.heading),
+          draft.docFormat || DEFAULT_FORMAT,
+          rtl,
+        );
+        const addedSec = draft.sections?.[insertAt];
+        const meta = visibleAfter[insertAt];
+        if (addedSec && meta) {
+          focusToken = order[insertAt];
+          const excerpt = sectionExcerpt(addedSec);
+          const ref = formatVisibleSectionRef(meta, rtl);
+          reports.push(rtl
+            ? `أضفت ${ref}${excerpt ? `: «${excerpt}»` : '.'}`
+            : `Added ${ref}${excerpt ? `: "${excerpt}"` : '.'}`);
+        }
+      }
+      if (action === 'revise') {
+        const visibleAfter = displaySections(
+          draft.outline!.map((o, i) => draft.sections?.[i]?.heading || o.heading),
+          draft.docFormat || DEFAULT_FORMAT,
+          rtl,
+        );
+        const revised = targets
+          .map(t => t - 1)
+          .filter(i => i >= 0 && i < draft.outline!.length && Boolean(draft.sections?.[i]));
+        if (revised.length) {
+          focusToken = order[revised[0]];
+          for (const idx of revised) {
+            const meta = visibleAfter[idx];
+            const excerpt = sectionExcerpt(draft.sections?.[idx]);
+            const ref = formatVisibleSectionRef(meta, rtl);
+            reports.push(rtl
+              ? `عدّلت ${ref}${excerpt ? `: «${excerpt}»` : '.'}`
+              : `Updated ${ref}${excerpt ? `: "${excerpt}"` : '.'}`);
+          }
+        }
+      }
       if (action === 'remove') for (const n of targets.sort((a,b) => b-a)) order.splice(n-1, 1);
     }
     changed = true;
@@ -714,6 +762,9 @@ async function editResearch(ctx: Ctx, steps: EditStep[], selected: number | null
       const { history, messages, status, progress, updatedAt, ...document } = draft;
       Object.assign(project, document);
     });
+    const finalFocus = focusToken !== null ? order.indexOf(focusToken) : -1;
+    if (finalFocus >= 0 && typeof window !== 'undefined')
+      window.dispatchEvent(new CustomEvent('mia-focus-section', { detail: finalFocus }));
     if (!requested.length) files.add('premium_pdf');
   }
   ctx.progress('');
