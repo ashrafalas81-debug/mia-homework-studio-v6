@@ -749,10 +749,27 @@ export async function route<T>(
   env: Env, schema: z.ZodType<T>, system: string, user: string, tokens: number,
   allowPaid: boolean, userId: string | null, signal?: AbortSignal,
   request: typeof fetch = fetch, preferPaid = false, imageData?: string,
-  opts: { role?: 'fast' | 'writer' | 'designer'; effort?: 'low' | 'medium' | 'high'; cap?: number; onlyModel?: string; freeOnly?: boolean; concise?: boolean } = {}
+  opts: { role?: 'fast' | 'writer' | 'designer'; effort?: 'low' | 'medium' | 'high'; cap?: number; onlyModel?: string; freeOnly?: boolean; concise?: boolean; allowLocalVisionBudget?: boolean } = {}
 ) {
   const paidAllowed = !opts.freeOnly && env.OPENROUTER_ENABLED === 'true' &&
     (allowPaid || env.OWNER_PAID_ENABLED === 'true') && !!env.OPENROUTER_API_KEY;
+  // TODO: Remove this legacy per-request-only vision budget exception once a shared durable ledger is available.
+  const localVisionBudget = Boolean(
+    opts.allowLocalVisionBudget && imageData && env.PAID_LEDGER_OPTIONAL === 'true' && !hasDurableLedger(env)
+  );
+  let localRequestReserved = 0;
+  const reserveForCall = async (amount: number) => {
+    if (hasDurableLedger(env)) {
+      await reservePaidBudget(env, userId, amount);
+      return;
+    }
+    if (!localVisionBudget || !userId)
+      throw new AIError('PAID_DISABLED', 'Paid AI requires an authenticated durable budget ledger.', 503);
+    const perOperation = Number(env.PAID_MAX_OPERATION_USD || 0.25);
+    if (!Number.isFinite(perOperation) || perOperation <= 0 || !Number.isFinite(amount) || amount < 0 || localRequestReserved + amount > perOperation)
+      throw new AIError('BUDGET_EXHAUSTED', 'Paid AI budget is unavailable or this task exceeds the per-operation limit. No paid request was sent.', 429);
+    localRequestReserved += amount;
+  };
   const paidOnce = async (model: string | undefined) => {
     let reserved = 0;
     const input = system + user + JSON.stringify(z.toJSONSchema(schema, { target: 'draft-7' }));
@@ -771,7 +788,7 @@ export async function route<T>(
         throw new AIError('BUDGET_EXHAUSTED', 'The retry exceeds the per-operation spending limit.', 429);
       if (opts.cap !== undefined && reserved + extra > opts.cap)
         throw new AIError('BUDGET_EXHAUSTED', 'The retry exceeds the capped model budget.', 429);
-      await reservePaidBudget(env, userId, extra);
+      await reserveForCall(extra);
       reserved += extra;
     }, opts.concise || (opts.cap !== undefined && opts.role === 'writer'));
     await p.getCapabilities();
@@ -790,13 +807,13 @@ export async function route<T>(
     const operationCap = Number(env.PAID_MAX_OPERATION_USD || 0.25);
     if (Number.isFinite(operationCap) && operationCap > 0 && reserved > operationCap)
       throw new AIError('MODEL_OVER_BUDGET', 'This model exceeds the operation budget; trying an alternative.', 429);
-    await reservePaidBudget(env, userId, reserved);
+    await reserveForCall(reserved);
     signal?.throwIfAborted();
     const result = await p.generateStructured(schema, system, user, outputTokens, signal);
     return { ...result, reservedCostUsd: reserved };
   };
   const paid = async () => {
-    if (!userId || !hasDurableLedger(env))
+    if (!userId || (!hasDurableLedger(env) && !localVisionBudget))
       throw new AIError('PAID_DISABLED', 'Paid AI requires an authenticated durable budget ledger.', 503);
     const chain = opts.onlyModel ? [opts.onlyModel] : modelChain(env, opts.role, !!imageData);
     let last: unknown;
