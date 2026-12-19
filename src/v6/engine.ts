@@ -184,7 +184,7 @@ function finishResearch(ctx: Ctx, failed: number) {
   const missing = p.sections!.length - written.length;
   ctx.update(q => { q.status = failed ? 'error' : 'ready'; q.progress = ''; q.lastError = failed ? `فيه ${missing} أجزاء ما اكتملتش` : ''; });
   if (failed) ctx.say(`اتكتب ${written.length} من ${p.sections!.length} أجزاء. الأجزاء المكتوبة محفوظة. اكتب «كمّل» عشان تعيد محاولة الأجزاء الناقصة.`, 'error', ['resume']);
-  else ctx.say(`${review.length ? 'مسودة البحث جاهزة للمراجعة' : 'البحث جاهز ✅'}\n- **${words.toLocaleString('en')} كلمة** في ${written.length} أجزاء\n- **${cited.length} مرجع** مستخدم فعلًا جوه الكلام${p.ro!.sourceMode !== 'none' ? ` (${p.ro!.citationStyle})` : ''}${review.length ? '\n\n' + review.join('\n') : ''}\n\nتقدر تنزّله PDF أو Word، أو قولّي أعدّل إيه. مثال: "الجزء التالت ناشف زوّد أمثلة" أو "ضيف جزء عن العلاج الطبيعي".`, 'success', ['premium_pdf', 'word']);
+  else ctx.say(`${review.length ? 'مسودة البحث جاهزة للمراجعة' : 'البحث جاهز ✅'}\n- **${words.toLocaleString('en')} كلمة** في ${written.length} أجزاء\n- **${cited.length} مرجع** مستخدم فعلًا جوه الكلام${p.ro!.sourceMode !== 'none' ? ` (${p.ro!.citationStyle})` : ''}${review.length ? '\n\n' + review.join('\n') : ''}\n\nتقدر تنزّله PDF أو Word، أو قولّي أعدّل إيه. مثال: "الجزء التالت ناشف زوّد أمثلة" أو "ضيف جزء عن العلاج الطبيعي".`, 'success', ['classic_pdf', 'word', 'premium_pdf']);
 }
 
 export async function resumeResearch(ctx: Ctx) {
@@ -520,7 +520,7 @@ async function editCover(ctx: Ctx, message: string, instruction: string) {
       q.coverStyle = { nameScale: r.nameSize ? NS[r.nameSize] : q.coverStyle?.nameScale || 1, titleScale: r.titleSize ? TS[r.titleSize] : q.coverStyle?.titleScale || 1 };
     }
   }, 'تعديل الغلاف');
-  return ctx.say(`اتعدّل الغلاف فعلًا ✅\n${changes.map(c => '- ' + c).join('\n')}${r.unsupported ? `\n⚠️ مقدرش أعمل: ${r.unsupported}` : ''}\n${deck ? 'الشريحة الأولى اتحدّثت في المعاينة.' : 'الغلاف بيظهر في الملف، حمّله من هنا:'}`, 'success', deck ? undefined : ['premium_pdf', 'word']);
+  return ctx.say(`اتعدّل الغلاف فعلًا ✅\n${changes.map(c => '- ' + c).join('\n')}${r.unsupported ? `\n⚠️ مقدرش أعمل: ${r.unsupported}` : ''}\n${deck ? 'الشريحة الأولى اتحدّثت في المعاينة.' : 'الغلاف بيظهر في الملف، حمّله من هنا:'}`, 'success', deck ? undefined : ['classic_pdf', 'word', 'premium_pdf']);
 }
 
 export async function handleMessage(ctx: Ctx, message: string, selected: number | null, attachments: { name: string; text: string; image?: string }[] = []) {
@@ -578,7 +578,7 @@ export async function handleMessage(ctx: Ctx, message: string, selected: number 
   // Only short, unambiguous requests bypass planning. Compound messages always reach the planner.
   if (!deck && /^(?:ابعت(?:لي)? |تحميل |نزّل )?(?:ال)?(?:pdf|word|ورد|بي دي اف)[.!؟ ]*$/i.test(message.trim()) && !attachments.length) {
     ctx.progress('');
-    return ctx.say('اضغط للتحميل.', undefined, [/word|ورد/i.test(message) ? 'word' : 'premium_pdf']);
+    return ctx.say('اضغط للتحميل.', undefined, [/word|ورد/i.test(message) ? 'word' : 'classic_pdf']);
   }
   const excerpts = deck ? undefined : p.outline!.map((item, index) => {
     const section = p.sections?.[index];
@@ -794,7 +794,7 @@ async function executeStep(ctx: Ctx, plan: EditStep, message: string, selected: 
         const section = q.sections?.[t];
         if (section) q.sections![t] = Object.assign({}, section, { figure: { data: image, caption: '', credit: '', width, height } });
       });
-      return ctx.say('أضفت الصورة في قسم ' + items[t] + '.', 'success', ['premium_pdf', 'word']);
+      return ctx.say('أضفت الصورة في قسم ' + items[t] + '.', 'success', ['classic_pdf', 'word', 'premium_pdf']);
     }
     return ctx.say(`${plan.reply || 'اختار الصورة اللي تعجبك:'}\nدوس على الزرار، هتلاقي صور مرخّصة للموضوع، أو ارفع صورة من موبايلك.`, 'success', ['pick_image:' + t]);
   }
@@ -916,13 +916,13 @@ async function executeStep(ctx: Ctx, plan: EditStep, message: string, selected: 
     if (!changes.length || f.unsupported) { ctx.progress('بصمم التعديل…'); free = await applyCss(ctx, message); }
     ctx.progress('');
     if (!changes.length && !free.changes.length) return ctx.say(`مقدرتش أنفّذ الطلب ده، فما غيّرتش أي حاجة.${free.unsupported ? `\n⚠️ مش مدعوم: ${free.unsupported}` : ''}\nجرّب تقولها بشكل تاني، أو افتح 🎨 شكل الـ PDF واختار بنفسك.`, 'error');
-    if (!changes.length) return ctx.say(`اتغيّر فعلًا ✅\n${free.changes.map(c => '- ' + c).join('\n')}${free.unsupported ? `\n⚠️ مقدرش أعمل: ${free.unsupported}` : ''}\nالتغيير بيظهر في **PDF Premium**:`, 'success', ['premium_pdf']);
+    if (!changes.length) return ctx.say(`اتغيّر فعلًا ✅\n${free.changes.map(c => '- ' + c).join('\n')}${free.unsupported ? `\n⚠️ مقدرش أعمل: ${free.unsupported}` : ''}\nالتغيير بيظهر في **PDF التصميم (صور فقط)**:`, 'success', ['premium_pdf']);
     f.unsupported = free.changes.length ? free.unsupported : f.unsupported;
     changes.push(...free.changes);
     snapshot(ctx, 'تنسيق البحث');
     ctx.update(q => { q.docFormat = { ...d, css: q.docFormat?.css ?? d.css }; q.docStyle = st; if (f.citationStyle) q.ro = { ...q.ro!, citationStyle: f.citationStyle }; });
     const fixed = d.lineSpacing !== 'auto' && d.lineSpacing !== d0.lineSpacing;
-    return ctx.say(`اتغيّر فعلًا ✅\n${changes.map(c => '- ' + c).join('\n')}${fixed ? '\n(مع المسافة الثابتة عدد الصفحات ممكن يختلف عن اللي طلبته.)' : ''}${f.unsupported ? `\n⚠️ مقدرش أعمل: ${f.unsupported}` : ''}\nحمّل الملف من الزرار ده عشان تشوف التغيير:`, 'success', ['premium_pdf']);
+    return ctx.say(`اتغيّر فعلًا ✅\n${changes.map(c => '- ' + c).join('\n')}${fixed ? '\n(مع المسافة الثابتة عدد الصفحات ممكن يختلف عن اللي طلبته.)' : ''}${f.unsupported ? `\n⚠️ مقدرش أعمل: ${f.unsupported}` : ''}\nحمّل الملف من الزرار ده عشان تشوف التغيير:`, 'success', ['classic_pdf', 'word', 'premium_pdf']);
   }
   snapshot(ctx, 'تعديل ' + list.map(i => i + 1).join('، '));
   let done = 0;

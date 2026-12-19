@@ -7,9 +7,9 @@ import { themeOf } from './engine';
 import type { V6Project } from './types';
 
 export const FILE_LABELS: Record<string, string> = {
-  editable:'PowerPoint قابل للتعديل', premium_pdf: '✨ PDF Premium', classic_pdf: '📄 PDF كلاسيكي', word: '📘 Word Premium', pptx: '🎞️ PowerPoint', deck_pdf: '📕 PDF العرض',
+  editable:'PowerPoint قابل للتعديل', premium_pdf: '🖼️ PDF تصميم (صور فقط)', classic_pdf: '📄 PDF (نص قابل للنسخ)', word: '📘 Word Premium', pptx: '🎞️ PowerPoint', deck_pdf: '📕 PDF العرض',
 };
-export const filesFor = (p: V6Project) => (p.kind === 'deck' ? ['pptx','editable', 'deck_pdf'] : ['premium_pdf', 'classic_pdf', 'word']);
+export const filesFor = (p: V6Project) => (p.kind === 'deck' ? ['pptx','editable', 'deck_pdf'] : ['classic_pdf', 'word', 'premium_pdf']);
 
 export async function exportFile(p: V6Project, kind: string, progress: (s: string) => void): Promise<string> {
   if (p.status === 'working') throw new Error('استنى لحد ما العملية الحالية تخلص قبل التحميل.');
