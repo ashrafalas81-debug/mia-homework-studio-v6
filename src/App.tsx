@@ -869,7 +869,7 @@ function Downloads({ p, busy }: { p: V6Project; busy: boolean }) {
       <button className="primary" disabled={busy || !!work} onClick={() => setOpen(o => !o)}>{work || (p.status === 'error' ? '⬇ تحميل المسودة' : '⬇ تحميل')}</button>
       {open && <div className="dl-menu" onClick={e => e.stopPropagation()}>
         {deck ? <><button onClick={() => act('pptx')}>🎞️ PowerPoint (.pptx)</button><button onClick={()=>act('editable')}>PowerPoint قابل للتعديل</button><button onClick={() => act('pdf')}>📕 PDF</button></>
-          : <><button onClick={() => act('premium')}>✨ PDF Premium<small>تصميم كامل</small></button><button onClick={() => act('pdf')}>📄 PDF كلاسيكي<small>نص قابل للنسخ</small></button><button onClick={() => act('word')}>📘 Word (.docx)<small>للتعديل في Word</small></button></>}
+          : <><button onClick={() => act('pdf')}>📄 PDF<small>نص قابل للنسخ</small></button><button onClick={() => act('word')}>📘 Word (.docx)<small>للتعديل في Word</small></button><button onClick={() => act('premium')}>🖼️ PDF تصميم (صور فقط)<small>تصميم كامل بدون نسخ نص</small></button></>}
       </div>}
     </div>
   );
