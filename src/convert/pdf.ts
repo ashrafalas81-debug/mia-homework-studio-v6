@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { conversionLimits } from './options';
+import { extractPdfLines } from './pdfText';
 
 export type ReadPdf = { document: PDFDocumentProxy; close: () => Promise<void> };
 type Progress = (page: number) => void;
@@ -43,20 +44,7 @@ export async function pdfToWord(pdf: PDFDocumentProxy, pages: number[], signal: 
     let lines: string[] = [];
     try {
       const text = await page.getTextContent();
-      let line = '', lastY: number | undefined;
-      for (const item of text.items) {
-        if (!('str' in item)) continue;
-        const y = item.transform[5];
-        if (line && lastY !== undefined && Math.abs(y - lastY) > Math.max(item.height * 0.65, 3)) {
-          lines.push(line.trim());
-          line = '';
-        }
-        line += (line && !/\s$/.test(line) && !/^\s/.test(item.str) ? ' ' : '') + item.str;
-        lastY = y;
-        if (item.hasEOL) { lines.push(line.trim()); line = ''; }
-      }
-      if (line.trim()) lines.push(line.trim());
-      lines = lines.filter(Boolean);
+      lines = extractPdfLines(text, { useYFallback: true });
     } finally {
       page.cleanup();
     }
