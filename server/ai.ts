@@ -343,7 +343,7 @@ export class Provider implements AIProvider {
     private reserveRetry?: (
       tokens: number,
       reason: 'length' | 'relaxed',
-      payload?: { system: string; user: string; format: any }
+      payload?: { system: string; user: string; format: any; relaxed: boolean }
     ) => Promise<void>,
     private concise = false
   ) {}
@@ -574,9 +574,11 @@ export class Provider implements AIProvider {
         );
       }
       if (r.status === 404 && /no endpoints|no providers/i.test(errBody) && this.name === 'openrouter' && !relaxed) {
+        if (!this.reserveRetry)
+          throw new AIError('PAID_DISABLED', 'Paid retries require a budget reservation handler.', 503);
         const schemaHint = format?.type === 'json_schema' ? '\nReturn JSON matching this schema: ' + JSON.stringify(format.json_schema.schema) : '';
         const nextSystem = system + schemaHint;
-        await this.reserveRetry?.(tokens, 'relaxed', { system: nextSystem, user, format });
+        await this.reserveRetry(tokens, 'relaxed', { system: nextSystem, user, format, relaxed: true });
         signal?.throwIfAborted();
         return this.send(nextSystem, user, tokens, format, signal, true);
       }
@@ -606,8 +608,10 @@ export class Provider implements AIProvider {
         inputTokens: j.usage.prompt_tokens, outputTokens: j.usage.completion_tokens, generationId: j.id }));
     }
     if (j.choices?.[0]?.finish_reason === 'length' && tokens < 48000 && !(this as any)._lengthRetry) {
+      if (this.name === 'openrouter' && !this.reserveRetry)
+        throw new AIError('PAID_DISABLED', 'Paid retries require a budget reservation handler.', 503);
       const retryTokens = Math.min(64000, tokens * 2);
-      await this.reserveRetry?.(retryTokens, 'length', { system, user, format });
+      await this.reserveRetry?.(retryTokens, 'length', { system, user, format, relaxed });
       signal?.throwIfAborted();
       (this as any)._lengthRetry = true;
       try { return await this.send(system, user, retryTokens, format, signal, relaxed); }
@@ -698,10 +702,6 @@ export function hasDurableLedger(env: Env) {
   return !!env.DB || (!!env.SUPABASE_URL && !!env.SUPABASE_SERVICE_ROLE_KEY);
 }
 
-export function ledgerOptional(_env: Env) {
-  return false;
-}
-
 export async function reservePaidBudget(env: Env, userId: string | null, amount: number) {
   const perOperation = Number(env.PAID_MAX_OPERATION_USD || 0.25);
   if (!userId || !hasDurableLedger(env))
@@ -762,7 +762,7 @@ export async function route<T>(
         if (opts.cap !== undefined) throw new AIError('BUDGET_EXHAUSTED', 'The capped request cannot be expanded.', 429);
       }
       const retryInput = payload
-        ? payload.system + payload.user + (payload.format?.type === 'json_schema' && !payload.system.includes('Return JSON matching this schema:') ? JSON.stringify(payload.format.json_schema.schema) : '')
+        ? payload.system + payload.user + (payload.format?.type === 'json_schema' && !payload.relaxed ? JSON.stringify(payload.format.json_schema.schema) : '')
         : input;
       const estimate = await p.estimateCost(retryInput, retryTokens);
       const extra = estimate === null ? NaN : estimate + (imageData ? 0.01 : 0);
