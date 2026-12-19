@@ -11,7 +11,7 @@ import { HOMEWORK_LIMITS } from '../shared/v6Limits';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { Section, type Source } from '../shared/model';
-import { AIError, route, reservePaidBudget, DEFAULT_WRITER_MODEL, DEFAULT_DESIGN_MODEL, type Env } from './ai';
+import { AIError, route, reservePaidBudget, DEFAULT_WRITER_MODEL, DEFAULT_FAST_MODEL, DEFAULT_DESIGN_MODEL, type Env } from './ai';
 import { search, verify } from './research';
 import { normalizeCitations } from './citations';
 import { mockAI, mockSources } from './mock';
@@ -466,7 +466,7 @@ reply: for batch requests only answer actions need a reply, all other replies ar
   });
   if (batch) {
     const complex = b.image || b.message.length > 100 || /قارن|نقد|حلل|نفذ|نفّذ|كمل|كمّل|و(?:ضيف|عدّل|حط|ابعت|خلي)|apprais|critique|proceed/i.test(b.message);
-    const env: Env = { ...c.env, OPENROUTER_FAST_MODEL: complex ? 'openai/gpt-4.1-mini' : 'google/gemini-2.5-flash-lite' };
+    const env: Env = { ...c.env, OPENROUTER_FAST_MODEL: complex ? 'openai/gpt-4.1-mini' : (c.env.OPENROUTER_FAST_MODEL || DEFAULT_FAST_MODEL) };
     const result = env.MIA_MOCK_AI === 'true'
       ? { steps: [{ files: [], ...mockAI(EditPlan, system, input), heading: '', imageIndex: 0 }] }
       : (await route(env, Batch, SAFETY + '\n' + system, input, 2400, true, c.get('userId'),
