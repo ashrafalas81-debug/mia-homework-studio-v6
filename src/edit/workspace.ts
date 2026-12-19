@@ -1,6 +1,7 @@
 import { openDB } from 'idb';
 import type { Format, Proposal } from '../../shared/fileEdit';
 import { openPdf, type ReadPdf } from '../convert/pdf';
+import { extractPdfPageText } from '../convert/pdfText';
 import { conversionLimits } from '../convert/options';
 import { openOffice, type Office, type Unit } from './office';
 
@@ -28,7 +29,7 @@ export async function readDocument(file: File, signal: AbortSignal, progress: (s
         progress('بقرأ صفحة '+i+' من '+pdf.document.numPages);
         const page = await pdf.document.getPage(i);
         const content = await page.getTextContent();
-        units.push([content.items.map(item => 'str' in item ? item.str : '').join(' ').trim()]);
+        units.push([extractPdfPageText(content, { preserveLineBreaks: false })]);
         page.cleanup();
       }
       return { format, file, pdf, units };
