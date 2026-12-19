@@ -99,8 +99,10 @@ export default function Agent({
   }, [active]);
   const [focus, focusOn] = useState<Task>();
   const [more, expand] = useState(false);
+  const [topicHint, setTopicHint] = useState(false);
   const control = useRef<AbortController | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
 
   const camera = useRef<HTMLInputElement>(null),
     photos = useRef<HTMLInputElement>(null),
@@ -129,6 +131,7 @@ export default function Agent({
     suggest([]);
     configure(undefined);
     expand(false);
+    setTopicHint(false);
     cache.current = new WeakMap();
   }
   function options(list: Task[]): Choice[] {
@@ -810,7 +813,17 @@ export default function Agent({
           ) : (
             <div className="ag-chips">
               {empty && (
-                <button onClick={() => go("/generate")}>ملف من نص طويل</button>
+                <>
+                  <button
+                    onClick={() => {
+                      setTopicHint(true);
+                      composer.current?.focus();
+                    }}
+                  >
+                    أنشئ ملف من موضوع
+                  </button>
+                  <button onClick={() => go("/generate")}>ملف من نص طويل</button>
+                </>
               )}
               {actions.map(([label, fn]) => (
                 <button key={label} onClick={fn}>
@@ -939,6 +952,7 @@ export default function Agent({
             {menu ? "×" : "+"}
           </button>
           <textarea
+            ref={composer}
             dir="auto"
             aria-label="رسالتك"
             rows={1}
@@ -947,7 +961,9 @@ export default function Agent({
                 ? "اطلب تعديل على المشروع…"
                 : pending || setup
                   ? "اكتب ردك…"
-                  : "اكتب سؤالك أو طلبك…"
+                  : empty && topicHint
+                    ? "اكتب الموضوع ونوع الملف (مثلاً: بحث أو عرض عن…)"
+                    : "اكتب سؤالك أو طلبك…"
             }
             value={text}
             onPaste={(e) => {
