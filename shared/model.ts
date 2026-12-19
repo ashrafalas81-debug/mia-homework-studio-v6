@@ -593,7 +593,7 @@ export function cited(
             return !s
               ? '[UNKNOWN SOURCE]'
               : style === 'APA' || style === 'Harvard'
-              ? `(${(s.authors[0] || 'Author unavailable').split(' ')[0]}${s.authors.length > 1 ? ' et al.' : ''}, ${s.year || 'n.d.'})`
+              ? `(${decodeEntities(s.authors[0] || 'Author unavailable').split(/\s+/)[0]}${s.authors.length > 1 ? ' et al.' : ''}, ${s.year || 'n.d.'})`
               : `[${i + 1}]`;
           })
           .join(' ')
