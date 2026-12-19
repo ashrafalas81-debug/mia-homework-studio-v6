@@ -76,7 +76,7 @@ export default function ConvertPage({ initial,tool, generate, go }: {initial?:Fi
   }
   return <main className="convert-page guided-page" id="main-content">
     <nav className="convert-nav"><a href="/" onClick={e => { e.preventDefault(); go('/'); }}>الرئيسية</a></nav>
-    <header className="convert-heading"><h1>{generate?'Generate File · إنشاء ملف':'حوّل ملف'}</h1></header>
+    <header className="convert-heading"><h1>{generate?'ملف من نص طويل':'حوّل ملف'}</h1></header>
     <section className="convert-panel guided-panel">
       {!generate && <Steps titles={['المحتوى', 'الصيغة', 'التنزيل']} current={step} />}
       {!generate && step > 0 && <p className="guided-summary"><bdi>{mode === 'text' ? 'نص مكتوب' : file?.name}</bdi> <button disabled={!!progress} onClick={() => { setStep(0); setError(''); }}>تعديل</button></p>}
