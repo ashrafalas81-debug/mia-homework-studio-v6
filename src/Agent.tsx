@@ -12,8 +12,10 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useId,
   useRef,
   useState,
+  type FormEvent,
   type ReactNode,
 } from "react";
 import { api } from "./store";
@@ -44,6 +46,228 @@ export type Seed = {
   lang?: "Arabic" | "English";
   notes: string;
 };
+
+type Offer = {
+  kind: Kind;
+  title: string;
+  pages: number;
+  slides: number;
+  language: "Arabic" | "English";
+  references: number;
+};
+
+const offerLabel = (o: Offer) =>
+  [
+    o.kind === "deck" ? "عرض PowerPoint" : o.kind === "lab" ? "تقرير معمل" : "ملف بحث",
+    o.kind === "deck" ? (o.slides || 10) + " شرائح" : o.kind === "research" ? (o.pages || 4) + " صفحات" : "",
+    o.language === "Arabic" ? "عربي" : "English",
+    o.references ? o.references + " مرجع" : "بدون مراجع",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+function ChatOffer({
+  offer,
+  onLaunch,
+}: {
+  offer: Offer;
+  onLaunch: (o: Offer, edited?: boolean) => string;
+}) {
+  const isDeck = offer.kind === "deck";
+  const initialCount = isDeck ? offer.slides : offer.pages;
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState(offer.title);
+  const [count, setCount] = useState(initialCount ? String(initialCount) : "");
+  const [language, setLanguage] = useState<"Arabic" | "English">(offer.language);
+  const [references, setReferences] = useState(String(offer.references));
+  const [error, setError] = useState("");
+
+  const baseId = useId();
+  const panelId = `${baseId}-panel`;
+  const titleId = `${baseId}-title`;
+  const countId = `${baseId}-count`;
+  const langId = `${baseId}-lang`;
+  const refsId = `${baseId}-refs`;
+  const errId = `${baseId}-err`;
+
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const wasOpen = useRef(false);
+
+  useEffect(() => {
+    if (open) {
+      titleRef.current?.focus();
+    } else if (wasOpen.current) {
+      triggerRef.current?.focus();
+    }
+    wasOpen.current = open;
+  }, [open]);
+
+  function resetDraft() {
+    setTitle(offer.title);
+    setCount(initialCount ? String(initialCount) : "");
+    setLanguage(offer.language);
+    setReferences(String(offer.references));
+  }
+
+  function handleDirect() {
+    const err = onLaunch(offer, false);
+    if (err) {
+      resetDraft();
+      setError(err);
+      setOpen(true);
+    }
+  }
+
+  function handleToggle() {
+    if (open) {
+      resetDraft();
+      setError("");
+      setOpen(false);
+    } else {
+      resetDraft();
+      setError("");
+      setOpen(true);
+    }
+  }
+
+  function handleCancel() {
+    resetDraft();
+    setError("");
+    setOpen(false);
+  }
+
+  function handleApply(e: FormEvent) {
+    e.preventDefault();
+    const rawCount = count.trim();
+    let parsedCount = 0;
+    if (rawCount !== "") {
+      parsedCount = Number(rawCount);
+      if (!Number.isInteger(parsedCount) || parsedCount < (isDeck ? 4 : 1) || parsedCount > (isDeck ? 50 : 40)) {
+        setError(
+          isDeck
+            ? "اختار من 4 إلى 50 شريحة."
+            : "اختار من 1 إلى 40 صفحة."
+        );
+        return;
+      }
+    }
+    const rawRefs = references.trim();
+    const parsedRefs = rawRefs === "" ? 0 : Number(rawRefs);
+    const next: Offer = {
+      ...offer,
+      title: title.trim(),
+      pages: isDeck ? offer.pages : parsedCount,
+      slides: isDeck ? parsedCount : offer.slides,
+      language,
+      references: parsedRefs,
+    };
+    const err = onLaunch(next, true);
+    if (err) {
+      setError(err);
+      return;
+    }
+    setError("");
+    setOpen(false);
+  }
+
+  return (
+    <div className="ag-offer">
+      <div className="ag-offer-bar">
+        <button
+          type="button"
+          className="ag-primary"
+          disabled={open}
+          onClick={handleDirect}
+        >
+          اعمله ملف
+        </button>
+        <button
+          ref={triggerRef}
+          type="button"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={handleToggle}
+        >
+          أعدّل التفاصيل الأول
+        </button>
+        <small>{offerLabel(offer)}</small>
+      </div>
+      {open && (
+        <form
+          id={panelId}
+          className="ag-offer-edit"
+          onSubmit={handleApply}
+          noValidate
+          aria-label="تعديل تفاصيل الملف"
+        >
+          <div className="ag-offer-field ag-offer-full">
+            <label htmlFor={titleId}>العنوان</label>
+            <input
+              ref={titleRef}
+              id={titleId}
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? errId : undefined}
+            />
+          </div>
+          <div className="ag-offer-field">
+            <label htmlFor={countId}>{isDeck ? "عدد الشرائح" : "عدد الصفحات"}</label>
+            <input
+              id={countId}
+              type="number"
+              inputMode="numeric"
+              min={isDeck ? 4 : 1}
+              max={isDeck ? 50 : 40}
+              placeholder={String(isDeck ? 10 : 4)}
+              value={count}
+              onChange={(e) => setCount(e.target.value)}
+            />
+          </div>
+          <div className="ag-offer-field">
+            <label htmlFor={langId}>اللغة</label>
+            <select
+              id={langId}
+              value={language}
+              onChange={(e) => setLanguage(e.target.value as "Arabic" | "English")}
+            >
+              <option value="Arabic">عربي</option>
+              <option value="English">English</option>
+            </select>
+          </div>
+          <div className="ag-offer-field">
+            <label htmlFor={refsId}>المراجع</label>
+            <input
+              id={refsId}
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={40}
+              value={references}
+              onChange={(e) => setReferences(e.target.value)}
+            />
+          </div>
+          {error && (
+            <p id={errId} className="ag-offer-err" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="ag-offer-actions">
+            <button type="submit" className="ag-primary">
+              تطبيق وابدأ
+            </button>
+            <button type="button" onClick={handleCancel}>
+              إلغاء
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 export default function Agent({
   go,
   start,
@@ -148,24 +372,6 @@ export default function Agent({
         : ["edit", "convert", "review", "deck"];
   }
   /* ── Chat first: answer the question, then offer the file ── */
-  type Offer = {
-    kind: Kind;
-    title: string;
-    pages: number;
-    slides: number;
-    language: 'Arabic' | 'English';
-    references: number;
-  };
-  const offerLabel = (o: Offer) =>
-    [
-      o.kind === 'deck' ? 'عرض PowerPoint' : o.kind === 'lab' ? 'تقرير معمل' : 'ملف بحث',
-      o.kind === 'deck' ? (o.slides || 10) + ' شرائح' : o.kind === 'research' ? (o.pages || 4) + ' صفحات' : '',
-      o.language === 'Arabic' ? 'عربي' : 'English',
-      o.references ? o.references + ' مرجع' : 'بدون مراجع',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-
   async function converse(message: string) {
     if (control.current) return;
     const ctl = new AbortController();
@@ -197,15 +403,7 @@ export default function Agent({
           : undefined;
       say(
         reply || 'قولّي أكتر عن اللي محتاجه.',
-        offer ? (
-          <div className="ag-offer">
-            <button className="ag-primary" onClick={() => launchOffer(offer)}>
-              اعمله ملف
-            </button>
-            <button onClick={() => tune(offer)}>أعدّل التفاصيل الأول</button>
-            <small>{offerLabel(offer)}</small>
-          </div>
-        ) : undefined,
+        offer ? <ChatOffer offer={offer} onLaunch={launchOffer} /> : undefined,
       );
       if (Array.isArray(r.followUps) && r.followUps.length)
         suggest(
@@ -225,27 +423,25 @@ export default function Agent({
     }
   }
   /** Turns the offer into a brief the generator can run as-is. */
-  function briefFor(o: Offer): Brief {
+  function briefFor(o: Offer, edited = false): Brief {
     const request = thread.current
       .filter((m) => m.role === 'user')
       .map((m) => m.content)
       .join('\n');
     const b = begin(o.kind === 'deck' ? 'deck' : 'research', request || o.title, '');
-    if (o.title) b.title = o.title;
+    if (edited || o.title) b.title = o.title;
     const count = o.kind === 'deck' ? o.slides : o.pages;
-    if (count) b.n = count;
+    if (count || Number.isNaN(count)) b.n = count;
     b.lang = o.language;
     b.refs = o.references;
     b.output = o.kind === 'deck' ? 'pptx' : 'pdf';
     return b;
   }
-  function launchOffer(o: Offer) {
-    if (control.current) return;
-    const b = briefFor(o);
-    if (issue(b)) {
-      configure(b);
-      return;
-    }
+  function launchOffer(o: Offer, edited = false): string {
+    if (control.current) return 'استنى شوية لحد ما المهمة الحالية تخلص.';
+    const b = briefFor(o, edited);
+    const err = issue(b);
+    if (err) return err;
     const p = applyBrief(create(o.kind === 'lab' ? 'lab' : b.kind, b.title.trim()), b);
     if (o.kind === 'lab' && p.ro) p.ro.path = 'lab';
     configure(undefined);
@@ -253,9 +449,7 @@ export default function Agent({
     select(p.id);
     say('بدأت ' + (b.kind === 'deck' ? 'العرض' : 'الملف') + ': ' + b.title);
     start(p);
-  }
-  function tune(o: Offer) {
-    configure(briefFor(o));
+    return '';
   }
 
   function add(list: File[]) {
