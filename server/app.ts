@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { createClient } from '@supabase/supabase-js';
-import { AIError, route, type Env } from './ai';
+import { AIError, hasDurableLedger, route, type Env } from './ai';
 import { findSlideImage } from './images';
 import { v6 } from './v6';
 
@@ -33,20 +33,27 @@ app.use('/api/*', async (c, next) => {
   await next();
 });
 
-app.get('/api/config', (c) =>
-  c.json({
-    configured: !!c.env.GROQ_API_KEY || (c.env.OPENROUTER_ENABLED === 'true' && !!c.env.OPENROUTER_API_KEY),
+app.get('/api/config', (c) => {
+  const paidCapUsd = Number(c.env.PAID_GLOBAL_CAP_USD || 0);
+  const paidAvailable =
+    c.env.OPENROUTER_ENABLED === 'true' &&
+    !!c.env.OPENROUTER_API_KEY &&
+    hasDurableLedger(c.env) &&
+    Number.isFinite(paidCapUsd) &&
+    paidCapUsd > 0;
+  return c.json({
+    configured: !!c.env.GROQ_API_KEY || paidAvailable,
     paidModel: c.env.OPENROUTER_MODEL || 'deepseek/deepseek-v4.1-flash',
     fastModel: c.env.OPENROUTER_FAST_MODEL || 'google/gemini-3.6-flash',
-    paidCapUsd: Number(c.env.PAID_GLOBAL_CAP_USD || 0),
+    paidCapUsd,
     primaryModel: c.env.GROQ_MODEL || 'openai/gpt-oss-120b',
     localMode: c.env.ALLOW_LOCAL_MODE === 'true',
-    fallbackEnabled: c.env.OPENROUTER_ENABLED === 'true',
+    fallbackEnabled: paidAvailable,
     supabaseUrl: c.env.SUPABASE_URL || '',
     supabaseKey: c.env.SUPABASE_ANON_KEY || '',
-    vision: c.env.OPENROUTER_ENABLED === 'true' && !!c.env.OPENROUTER_API_KEY,
-  })
-);
+    vision: paidAvailable,
+  });
+});
 
 app.use('/api/*', async (c, next) => {
   let id: string | null = c.env.SITES_AUTH_ENABLED === 'true' ? c.req.header('oai-authenticated-user-id') || null : null;

@@ -340,7 +340,11 @@ export class Provider implements AIProvider {
     private overrideModel?: string,
     private imageData?: string,
     private effort: 'low' | 'medium' | 'high' = 'low',
-    private reserveRetry?: (tokens: number) => Promise<void>,
+    private reserveRetry?: (
+      tokens: number,
+      reason: 'length' | 'relaxed',
+      payload?: { system: string; user: string; format: any }
+    ) => Promise<void>,
     private concise = false
   ) {}
 
@@ -571,7 +575,10 @@ export class Provider implements AIProvider {
       }
       if (r.status === 404 && /no endpoints|no providers/i.test(errBody) && this.name === 'openrouter' && !relaxed) {
         const schemaHint = format?.type === 'json_schema' ? '\nReturn JSON matching this schema: ' + JSON.stringify(format.json_schema.schema) : '';
-        return this.send(system + schemaHint, user, tokens, format, signal, true);
+        const nextSystem = system + schemaHint;
+        await this.reserveRetry?.(tokens, 'relaxed', { system: nextSystem, user, format });
+        signal?.throwIfAborted();
+        return this.send(nextSystem, user, tokens, format, signal, true);
       }
       if (r.status === 404 && /no endpoints|no providers/i.test(errBody))
         throw new AIError('NO_COMPATIBLE_PROVIDER', 'No compatible AI provider is available within the configured price limit. Retry later.', 503);
@@ -600,7 +607,8 @@ export class Provider implements AIProvider {
     }
     if (j.choices?.[0]?.finish_reason === 'length' && tokens < 48000 && !(this as any)._lengthRetry) {
       const retryTokens = Math.min(64000, tokens * 2);
-      await this.reserveRetry?.(retryTokens);
+      await this.reserveRetry?.(retryTokens, 'length', { system, user, format });
+      signal?.throwIfAborted();
       (this as any)._lengthRetry = true;
       try { return await this.send(system, user, retryTokens, format, signal, relaxed); }
       finally { (this as any)._lengthRetry = false; }
@@ -683,20 +691,20 @@ export class Provider implements AIProvider {
   }
 }
 
-/** Reserve conservatively before any paid call. Reservations are not refunded after
- * ambiguous network failures, so retries and concurrent Workers cannot overspend. */
-export function ledgerOptional(env: Env) {
-  return env.PAID_LEDGER_OPTIONAL === 'true' && !env.DB && (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY);
+/** Reserve conservatively before any paid call. Reservations are estimates, not invoice
+ * reconciliation, and are not refunded after ambiguous network failures so retries and
+ * concurrent Workers cannot overspend. */
+export function hasDurableLedger(env: Env) {
+  return !!env.DB || (!!env.SUPABASE_URL && !!env.SUPABASE_SERVICE_ROLE_KEY);
+}
+
+export function ledgerOptional(_env: Env) {
+  return false;
 }
 
 export async function reservePaidBudget(env: Env, userId: string | null, amount: number) {
   const perOperation = Number(env.PAID_MAX_OPERATION_USD || 0.25);
-  if (ledgerOptional(env)) {
-    if (!Number.isFinite(amount) || amount < 0 || amount > perOperation)
-      throw new AIError('BUDGET_EXHAUSTED', 'This task exceeds the per-operation spending limit. No paid request was sent.', 429);
-    return;
-  }
-  if (!userId || (!env.DB && (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY)))
+  if (!userId || !hasDurableLedger(env))
     throw new AIError('PAID_DISABLED', 'Paid AI requires an authenticated durable budget ledger.', 503);
   const cap = Number(env.PAID_GLOBAL_CAP_USD || 0);
   if (!Number.isFinite(cap) || cap <= 0 || !Number.isFinite(amount) || amount < 0 ||
@@ -748,14 +756,21 @@ export async function route<T>(
   const paidOnce = async (model: string | undefined) => {
     let reserved = 0;
     const input = system + user + JSON.stringify(z.toJSONSchema(schema, { target: 'draft-7' }));
-    const p = new Provider('openrouter', env, request, model, imageData, opts.effort || 'low', async retryTokens => {
-      const estimate = await p.estimateCost(input, retryTokens);
+    const p = new Provider('openrouter', env, request, model, imageData, opts.effort || 'low', async (retryTokens, reason, payload) => {
+      if (reason === 'length') {
+        if (opts.concise) throw new AIError('OUTPUT_LIMIT', 'The short answer exceeded the allotted output.', 422);
+        if (opts.cap !== undefined) throw new AIError('BUDGET_EXHAUSTED', 'The capped request cannot be expanded.', 429);
+      }
+      const retryInput = payload
+        ? payload.system + payload.user + (payload.format?.type === 'json_schema' && !payload.system.includes('Return JSON matching this schema:') ? JSON.stringify(payload.format.json_schema.schema) : '')
+        : input;
+      const estimate = await p.estimateCost(retryInput, retryTokens);
       const extra = estimate === null ? NaN : estimate + (imageData ? 0.01 : 0);
-      if (opts.concise) throw new AIError('OUTPUT_LIMIT', 'The short answer exceeded the allotted output.', 422);
-      if (opts.cap !== undefined) throw new AIError('BUDGET_EXHAUSTED', 'The capped request cannot be expanded.', 429);
       const operationCap = Number(env.PAID_MAX_OPERATION_USD || 0.25);
-      if (!Number.isFinite(extra) || reserved + extra > operationCap)
-        throw new AIError('BUDGET_EXHAUSTED', 'The expanded response exceeds the per-operation spending limit.', 429);
+      if (!Number.isFinite(extra) || !Number.isFinite(operationCap) || operationCap <= 0 || reserved + extra > operationCap)
+        throw new AIError('BUDGET_EXHAUSTED', 'The retry exceeds the per-operation spending limit.', 429);
+      if (opts.cap !== undefined && reserved + extra > opts.cap)
+        throw new AIError('BUDGET_EXHAUSTED', 'The retry exceeds the capped model budget.', 429);
       await reservePaidBudget(env, userId, extra);
       reserved += extra;
     }, opts.concise || (opts.cap !== undefined && opts.role === 'writer'));
@@ -781,7 +796,7 @@ export async function route<T>(
     return { ...result, reservedCostUsd: reserved };
   };
   const paid = async () => {
-    if (!ledgerOptional(env) && (!userId || (!env.DB && (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY))))
+    if (!userId || !hasDurableLedger(env))
       throw new AIError('PAID_DISABLED', 'Paid AI requires an authenticated durable budget ledger.', 503);
     const chain = opts.onlyModel ? [opts.onlyModel] : modelChain(env, opts.role, !!imageData);
     let last: unknown;
