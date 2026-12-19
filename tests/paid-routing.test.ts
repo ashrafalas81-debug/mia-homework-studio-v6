@@ -158,3 +158,62 @@ it('resuming on the free provider never falls back to the paid key', async () =>
   expect(f.mock.calls[0][0]).toContain('api.groq.com');
   db.close();
 });
+
+it('fails closed without a durable ledger even when PAID_LEDGER_OPTIONAL is true', async () => {
+  const localEnv: Env = {
+    OPENROUTER_MODEL: 'z-ai/glm-5.3-flash',
+    GROQ_API_KEY: 'test',
+    OPENROUTER_API_KEY: 'test',
+    OPENROUTER_ENABLED: 'true',
+    OWNER_PAID_ENABLED: 'true',
+    PAID_GLOBAL_CAP_USD: '1',
+    PAID_LEDGER_OPTIONAL: 'true',
+  };
+  await expect(reservePaidBudget(localEnv, null, 0.001)).rejects.toMatchObject({ code: 'PAID_DISABLED' });
+  await expect(reservePaidBudget(localEnv, 'owner', 0.001)).rejects.toMatchObject({ code: 'PAID_DISABLED' });
+
+  const textFetch = vi.fn().mockResolvedValueOnce(answer());
+  const textResult = await route(localEnv, schema, 'Reply as JSON', 'Task', 100, false, null, undefined, textFetch, true);
+  expect(textResult.provider).toBe('groq');
+  expect(textFetch).toHaveBeenCalledTimes(1);
+  expect(textFetch.mock.calls[0][0]).toContain('api.groq.com');
+
+  const imageFetch = vi.fn();
+  await expect(
+    route(localEnv, schema, 'Describe image', 'Task', 100, false, null, undefined, imageFetch, true, 'data:image/png;base64,AA==')
+  ).rejects.toMatchObject({ code: 'PAID_DISABLED' });
+  expect(imageFetch).not.toHaveBeenCalled();
+});
+
+it('reserves budget before sending a relaxed 404 retry and blocks when global cap only covers one attempt', async () => {
+  const { db, binding } = ledger();
+  let firstReservedMicro = 0;
+  const f = vi.fn()
+    .mockResolvedValueOnce(metadata())
+    .mockImplementationOnce(async () => {
+      firstReservedMicro = Number(db.prepare('SELECT reserved_microusd FROM mia_ai_budget').get()?.reserved_microusd ?? 0);
+      return new Response('No endpoints found', { status: 404 });
+    })
+    .mockResolvedValueOnce(answer());
+  const result = await route({ ...env(binding), PAID_GLOBAL_CAP_USD: '1' }, schema, 'Reply as JSON', 'Task', 100, false, 'owner', undefined, f, true);
+  expect(firstReservedMicro).toBeGreaterThan(0);
+  expect(f).toHaveBeenCalledTimes(3);
+  expect(db.prepare('SELECT requests FROM mia_ai_budget').get()?.requests).toBe(2);
+  expect('reservedCostUsd' in result && result.reservedCostUsd).toBeGreaterThan(0);
+  db.close();
+
+  const { db: db2, binding: binding2 } = ledger();
+  const singleAttemptCapUsd = ((firstReservedMicro + 1) / 1e6).toFixed(6);
+  const f2 = vi.fn()
+    .mockResolvedValueOnce(metadata())
+    .mockResolvedValueOnce(new Response('No endpoints found', { status: 404 }));
+  await expect(
+    route(
+      { ...env(binding2), GROQ_API_KEY: undefined, PAID_GLOBAL_CAP_USD: singleAttemptCapUsd },
+      schema, 'Reply as JSON', 'Task', 100, false, 'owner', undefined, f2, true
+    )
+  ).rejects.toMatchObject({ code: 'BUDGET_EXHAUSTED' });
+  expect(f2).toHaveBeenCalledTimes(2);
+  expect(db2.prepare('SELECT requests FROM mia_ai_budget').get()?.requests).toBe(1);
+  db2.close();
+});
