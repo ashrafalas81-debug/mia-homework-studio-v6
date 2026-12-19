@@ -124,7 +124,7 @@ export async function api(path: string, body: any, signal?: AbortSignal) {
       KEY_REJECTED:'مفتاح الذكاء الاصطناعي اترفض. راجع المفتاح في إعدادات السيرفر.',
       MODEL_OVER_BUDGET:'النماذج المتاحة لا تناسب حد التكلفة المضبوط للطلب. الشغل محفوظ؛ جرّب تقسيم الطلب.',
       BUDGET_EXHAUSTED:'المهمة دي أكبر من حد الصرف للعملية الواحدة. صغّر الطلب أو ارفع PAID_MAX_OPERATION_USD.',
-      PAID_DISABLED:'المفتاح المدفوع مش مفعّل على السيرفر. فعّل OPENROUTER_ENABLED و PAID_LEDGER_OPTIONAL.',
+      PAID_DISABLED:'الخدمة المدفوعة غير مفعّلة على السيرفر لأنها تتطلب تسجيل الدخول وسجل ميزانية دائم مع تفعيل OPENROUTER_ENABLED.',
       OUTPUT_LIMIT:'الرد طلع أطول من المسموح المرة دي. جرّب تاني، أو صغّر الطلب شوية.',
       QUOTA_REACHED:'خلصت حصتك اليومية من المهمة دي. بتتجدد بكرة الساعة 2 الصباح.',
       AUTH_REQUIRED:'الجلسة انتهت. سجّل الدخول تاني من نفس المتصفح.',
