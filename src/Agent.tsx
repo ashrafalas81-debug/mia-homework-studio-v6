@@ -21,7 +21,7 @@ import {
 import { api } from "./store";
 import { local, decision, type Decision, type Task } from "../shared/agent";
 import { download } from "./files";
-import { readFile } from "./v6/readFile";
+import { readFile, toJpeg } from "./v6/readFile";
 import type { Kind, V6Project } from "./v6/types";
 import "./agent.css";
 const Editor = lazy(() => import("./edit/FileEditor"));
@@ -372,7 +372,7 @@ export default function Agent({
         : ["edit", "convert", "review", "deck"];
   }
   /* ── Chat first: answer the question, then offer the file ── */
-  async function converse(message: string) {
+  async function converse(message: string, attachedImage?: File) {
     if (control.current) return;
     const ctl = new AbortController();
     control.current = ctl;
@@ -381,10 +381,21 @@ export default function Agent({
     toggle(false);
     suggest([]);
     focusOn(undefined);
-    progress('بفكر…');
+    progress(attachedImage ? 'بقرأ الصورة وبفكر…' : 'بفكر…');
     try {
+      let imageData: string | undefined;
+      if (attachedImage) {
+        const jpeg = await toJpeg(attachedImage);
+        ctl.signal.throwIfAborted();
+        if (!jpeg || jpeg.length > 1_800_000) {
+          say('حجم الصورة كبير جداً على المحادثة السريعة. جرّب صورة أصغر أو أوضح.');
+          return;
+        }
+        imageData = jpeg;
+      }
       const history = [...thread.current, { role: 'user' as const, content: message }].slice(-12);
-      const r = await api('v6/chat', { messages: history }, ctl.signal);
+      const payload = imageData ? { messages: history, image: imageData } : { messages: history };
+      const r = await api('v6/chat', payload, ctl.signal);
       ctl.signal.throwIfAborted();
       const reply = String(r.reply || '')
         .replace(/\*\*/g, '')
@@ -411,7 +422,7 @@ export default function Agent({
             .slice(0, 3)
             .map((t: string) => [
               t,
-              () => void submit(undefined, [], undefined, t),
+              () => void submit(undefined, undefined, undefined, t),
             ] as Choice),
         );
     } catch (e) {
@@ -557,10 +568,20 @@ export default function Agent({
       suggest([]);
       return;
     }
-    // Chat first: plain text with nothing attached is a conversation, not a form.
-    if (!chosen && !prev && !project && !setup && !focus && !fs.length && message) {
-      void converse(message);
-      return;
+    // Chat first: plain text or a single attached photo on the normal home path is a conversation.
+    if (!chosen && !prev && !project && !setup && !focus && message) {
+      if (!fs.length) {
+        void converse(message);
+        return;
+      }
+      if (fs.length === 1 && image(fs[0])) {
+        void converse(message, fs[0]);
+        return;
+      }
+      if (fs.some(image)) {
+        say("المحادثة بالصور تدعم صورة واحدة فقط في كل رسالة. أبقِ صورة واحدة فقط أو اختار أداة من القائمة.");
+        return;
+      }
     }
     if (project && !chosen && message) {
       if (project.status === "working") {
