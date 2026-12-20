@@ -177,6 +177,7 @@ describe('OpenAI-compatible provider (DashScope)', () => {
       const body = JSON.parse(String(init?.body));
       expect(body.provider).toBeDefined();
       expect(body.provider.sort).toBe('throughput');
+      expect(body.enable_thinking).toBeUndefined();
       expect(body.provider.max_price).toEqual({
         prompt: 1,
         completion: 2,
@@ -206,5 +207,30 @@ describe('OpenAI-compatible provider (DashScope)', () => {
     expect(res.data).toEqual({ answer: 'from-openrouter' });
     expect(calls[0]).toContain('https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash/endpoints');
     expect(calls[1]).toBe('https://openrouter.ai/api/v1/chat/completions');
+  });
+});
+
+describe('compatible provider enable_thinking', () => {
+  const capture = async (overrides: Partial<Env>) => {
+    const { db } = makeBudgetDb();
+    let body: any;
+    const stub = (async (_u: any, init: any) => {
+      body = JSON.parse(String(init?.body));
+      return jsonResponse({ choices: [{ message: { content: JSON.stringify({ answer: 'ok' }) } }], usage: { prompt_tokens: 5, completion_tokens: 2 } });
+    }) as unknown as typeof fetch;
+    await route(
+      { AI_BASE_URL: DASHSCOPE_BASE, AI_API_KEY: 'k', AI_MODEL_WRITER: 'qwen4-max', DB: db, PAID_GLOBAL_CAP_USD: '1', PAID_MAX_OPERATION_USD: '0.25', ...overrides },
+      SimpleSchema, 'sys', 'usr', 128, true, 'user-1', undefined, stub, true,
+    );
+    return body;
+  };
+
+  it('disables thinking for the compatible provider by default', async () => {
+    expect((await capture({})).enable_thinking).toBe(false);
+  });
+
+  it('enables thinking only when AI_ENABLE_THINKING is exactly true', async () => {
+    expect((await capture({ AI_ENABLE_THINKING: 'true' })).enable_thinking).toBe(true);
+    expect((await capture({ AI_ENABLE_THINKING: 'TRUE' })).enable_thinking).toBe(false);
   });
 });
