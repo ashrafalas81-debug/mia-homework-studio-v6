@@ -8,7 +8,7 @@ export interface BudgetDatabase {
 export type Env = Partial<Record<
   'GROQ_API_KEY' | 'GROQ_MODEL' | 'GROQ_FALLBACK_MODEL' |
   'OPENROUTER_API_KEY' | 'OPENROUTER_ENABLED' | 'OPENROUTER_MODEL' | 'VISION_MODEL' |
-  'AI_BASE_URL' | 'AI_API_KEY' | 'AI_MODEL_FAST' | 'AI_MODEL_WRITER' | 'AI_VISION_MODEL' |
+  'AI_BASE_URL' | 'AI_API_KEY' | 'AI_MODEL_FAST' | 'AI_MODEL_WRITER' | 'AI_VISION_MODEL' | 'AI_ENABLE_THINKING' |
   'PAID_GLOBAL_CAP_USD' | 'PAID_MAX_OPERATION_USD' | 'OWNER_PAID_ENABLED' |
   'SUPABASE_URL' | 'SUPABASE_ANON_KEY' | 'SUPABASE_SERVICE_ROLE_KEY' |
   'OFFICE_CONVERTER_URL' | 'OFFICE_CONVERTER_TOKEN' | 'ALLOW_LOCAL_MODE' | 'APP_ORIGIN' | 'NCBI_API_KEY' | 'GOOGLE_VISION_API_KEY' | 'REQUESTS_PER_HOUR' |
@@ -535,6 +535,7 @@ export class Provider implements AIProvider {
             max_tokens: this.name === 'openrouter' ? tokens : undefined,
             reasoning_effort: isReasoningModel ? this.effort : undefined,
             reasoning: this.name === 'openrouter' && !this.isCompatible && this.supportsReasoning && !relaxed ? (this.concise ? { enabled: false } : { effort: this.effort, exclude: true }) : undefined,
+            enable_thinking: this.isCompatible ? this.env.AI_ENABLE_THINKING === 'true' : undefined,
             response_format: (relaxed || this.isCompatible) && format?.type === 'json_schema' ? { type: 'json_object' } : format,
             ...(this.name === 'openrouter' && !this.isCompatible
               ? {
